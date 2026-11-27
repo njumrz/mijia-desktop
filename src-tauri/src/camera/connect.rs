@@ -1,21 +1,48 @@
 //! Race transport acquisition only. Exactly one returned socket performs MISS auth/video start.
 use super::{startup::Route, transport::Connection, *};
 use std::sync::mpsc;
+
 pub(super) fn race(
     config: &Config,
     stop: &AtomicBool,
     hint: Option<Route>,
 ) -> Result<(Connection, Route)> {
-    race_routes(config, stop, hint, true)
+    race_routes(config, stop, true, |route| monitor_delay(route, hint))
 }
+
+fn monitor_delay(route: Route, hint: Option<Route>) -> Duration {
+    Duration::from_millis(if hint == Some(route) || hint.is_none() && route != Route::Punch {
+        0
+    } else if hint.is_some() {
+        250
+    } else {
+        1000
+    })
+}
+
+pub(super) fn race_live(config: &Config, stop: &AtomicBool) -> Result<(Connection, Route)> {
+    race_routes(config, stop, true, |route| live_delay(route, config.host.is_some()))
+}
+
+fn live_delay(route: Route, has_local: bool) -> Duration {
+    match (route, has_local) {
+        (Route::Local, _) | (Route::Relay, false) => Duration::ZERO,
+        (Route::Punch, false) => Duration::from_secs(1),
+        // The LAN handshake retries after one second. Give it a chance to
+        // finish before asking a public relay to open a camera session.
+        (_, true) => Duration::from_millis(1200),
+    }
+}
+
 pub(super) fn race_remote(config: &Config, stop: &AtomicBool) -> Result<(Connection, Route)> {
-    race_routes(config, stop, None, false)
+    race_routes(config, stop, false, |route| monitor_delay(route, None))
 }
+
 fn race_routes(
     config: &Config,
     stop: &AtomicBool,
-    hint: Option<Route>,
     allow_local: bool,
+    delay: impl Fn(Route) -> Duration + Sync,
 ) -> Result<(Connection, Route)> {
     let routes = [Route::Local, Route::Relay, Route::Punch]
         .into_iter()
@@ -24,24 +51,7 @@ fn race_routes(
             _ => config.uid.is_some(),
         })
         .collect::<Vec<_>>();
-    race_candidates(&routes, stop, |route, cancel| {
-        let delay = if hint == Some(route) || hint.is_none() && route != Route::Punch {
-            0
-        } else if hint.is_some() {
-            250
-        } else {
-            1000
-        };
-        let until = Instant::now() + Duration::from_millis(delay);
-        while Instant::now() < until {
-            if cancel.load(Ordering::Acquire) {
-                return Err(AppError::stale());
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        if cancel.load(Ordering::Acquire) {
-            return Err(AppError::stale());
-        }
+    race_candidates(&routes, stop, delay, |route, cancel| {
         match route {
             Route::Local => Connection::connect(config.host.ok_or_else(AppError::stale)?, cancel),
             Route::Relay => Connection::from_relay(super::relay_list::connect(
@@ -82,6 +92,7 @@ pub(super) fn authenticated<T>(
 fn race_candidates<T: Send>(
     routes: &[Route],
     stop: &AtomicBool,
+    delay: impl Fn(Route) -> Duration + Sync,
     connect: impl Fn(Route, &AtomicBool) -> Result<T> + Sync,
 ) -> Result<(T, Route)> {
     if routes.is_empty() {
@@ -96,8 +107,16 @@ fn race_candidates<T: Send>(
         for (&route, cancel) in routes.iter().zip(&cancels) {
             let tx = tx.clone();
             let connect = &connect;
+            let until = Instant::now() + delay(route);
             scope.spawn(move || {
-                let result = connect(route, cancel);
+                while !cancel.load(Ordering::Acquire) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                let result = if cancel.load(Ordering::Acquire) {
+                    Err(AppError::stale())
+                } else {
+                    connect(route, cancel)
+                };
                 let _ = tx.send((route, result));
             });
         }
@@ -180,7 +199,7 @@ mod tests {
     fn fast_route_does_not_wait_for_slow_timeout() {
         let stop = AtomicBool::new(false);
         let started = Instant::now();
-        let result = race_candidates(&[Route::Local, Route::Relay], &stop, |r, c| {
+        let result = race_candidates(&[Route::Local, Route::Relay], &stop, |_| Duration::ZERO, |r, c| {
             if r == Route::Local {
                 return Ok(7);
             }
@@ -197,7 +216,7 @@ mod tests {
     fn failures_do_not_cancel_another_viable_route() {
         let stop = AtomicBool::new(false);
         assert_eq!(
-            race_candidates(&[Route::Local, Route::Relay], &stop, |r, _| {
+            race_candidates(&[Route::Local, Route::Relay], &stop, |_| Duration::ZERO, |r, _| {
                 if r == Route::Local {
                     Err(AppError::protocol())
                 } else {
@@ -212,7 +231,7 @@ mod tests {
     fn stop_cancels_every_candidate() {
         let stop = AtomicBool::new(true);
         assert!(
-            race_candidates::<()>(&[Route::Local, Route::Relay], &stop, |_, c| {
+            race_candidates::<()>(&[Route::Local, Route::Relay], &stop, |_| Duration::ZERO, |_, c| {
                 while !c.load(Ordering::Acquire) {
                     std::thread::sleep(Duration::from_millis(1));
                 }
@@ -220,5 +239,35 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn live_lan_wins_before_public_sessions_are_requested() {
+        let stop = AtomicBool::new(false);
+        let routes = [Route::Local, Route::Relay, Route::Punch];
+        let result = race_candidates(&routes, &stop, |r| live_delay(r, true), |route, _| {
+            assert_eq!(route, Route::Local);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(result, ((), Route::Local));
+    }
+
+    #[test]
+    fn live_lan_head_start_does_not_wait_for_the_lan_timeout() {
+        let stop = AtomicBool::new(false);
+        let routes = [Route::Local, Route::Relay];
+        let result = race_candidates(&routes, &stop, |r| live_delay(r, true), |route, cancel| {
+            if route == Route::Local {
+                while !cancel.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                return Err(AppError::stale());
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(result, ((), Route::Relay));
+        assert_eq!(live_delay(Route::Relay, false), Duration::ZERO);
     }
 }

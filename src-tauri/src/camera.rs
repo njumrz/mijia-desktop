@@ -305,6 +305,12 @@ pub struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub receive_bytes_per_second: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_fragment_wait_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_media_fragments: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub lens_id: Option<u8>,
     pub media_generation: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -331,6 +337,9 @@ impl Event {
         Self {
             live_quality: None,
             receive_bytes_per_second: None,
+            route: None,
+            media_fragment_wait_ms: None,
+            pending_media_fragments: None,
             lens_id: None,
             media_generation: 0,
             keyframe: None,
@@ -662,55 +671,27 @@ impl Sessions {
         let origin = claim.as_ref().map(|claim| claim.cloud.clone());
         std::thread::spawn(move || {
             let result = (|| -> Result<()> {
-                let remote = || -> Result<transport::Connection> {
-                    let uid = config.uid.as_deref().map(|s| s.as_str()).ok_or_else(|| {
-                        err("videoTransportUnavailable", "云端未提供远程视频标识。")
-                    })?;
-                    let peer = relay_list::connect(uid, &config.servers, &worker_stop)
-                        .or_else(|error| relay::connect(uid, &worker_stop).map_err(|_| error))?;
-                    transport::Connection::from_relay(peer)
-                };
-                let local = || -> Result<transport::Connection> {
-                    transport::Connection::connect(
-                        config.host.ok_or_else(|| {
-                            err("videoTransportUnavailable", "云端未提供局域网地址。")
-                        })?,
-                        &worker_stop,
-                    )
-                };
-                let (mut connection, route) = if let Some(startup) = config.startup.as_ref() {
-                    let (connection, route) = connect::authenticated(
-                        || connect::race(&config, &worker_stop, startup.hint()),
-                        || connect::race_remote(&config, &worker_stop),
-                        |connection, route| {
+                let (mut connection, route) = connect::authenticated(
+                    || match config.startup.as_ref() {
+                        Some(startup) => connect::race(&config, &worker_stop, startup.hint()),
+                        None => connect::race_live(&config, &worker_stop),
+                    },
+                    || connect::race_remote(&config, &worker_stop),
+                    |connection, route| {
+                        if let Some(startup) = config.startup.as_ref() {
                             startup.mark(|t, ms| {
                                 t.connected_ms = Some(ms);
-                                t.route = Some(match route {
-                                    startup::Route::Local => "local",
-                                    startup::Route::Relay => "relay",
-                                    startup::Route::Punch => "punch",
-                                });
+                                t.route = Some(route.label());
                             });
-                            authenticate(connection, &config, &worker_stop)
-                        },
-                        config.uid.is_some(),
-                        &worker_stop,
-                    )?;
-                    (connection, Some(route))
-                } else {
-                    let mut connection = if config.servers.is_empty() {
-                        local().or_else(|_| remote())?
-                    } else {
-                        remote().or_else(|error| local().map_err(|_| error))?
-                    };
-                    authenticate(&mut connection, &config, &worker_stop)?;
-                    (connection, None)
-                };
+                        }
+                        authenticate(connection, &config, &worker_stop)
+                    },
+                    config.uid.is_some(),
+                    &worker_stop,
+                )?;
                 if let Some(startup) = config.startup.as_mut() {
                     startup.mark(|t, ms| t.authenticated_ms = Some(ms));
-                    if let Some(route) = route {
-                        startup.remember(route);
-                    }
+                    startup.remember(route);
                     startup.permits.clear();
                 }
                 let _ = tx.try_send(Event::state("authenticated"));
@@ -785,6 +766,11 @@ impl Sessions {
                                     / rate_at.elapsed().as_secs_f64())
                                 .round() as u64,
                             );
+                            event.route = Some(route.label());
+                            if let Some((wait_ms, pending)) = connection.media_fragment_wait() {
+                                event.media_fragment_wait_ms = Some(wait_ms);
+                                event.pending_media_fragments = Some(pending);
+                            }
                             if !suppress_preview { let _ = tx.try_send(event); }
                             rate_at = Instant::now();
                             rate_bytes = received;
