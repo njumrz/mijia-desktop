@@ -76,7 +76,7 @@ export class CameraPlayer{
  private secondaryTools?:CameraLiveToolbar;
  private primaryLiveQuality?:string;
  private qualityReadings=new CameraQualityReadings();
- private liveActions=element('div','camera-live-actions camera-toolbar-motion');private outsideTools=element('div','camera-tool-actions');private controlsDual?:boolean;
+ private liveActions=element('div','camera-live-actions camera-toolbar-motion');private outsideTools=element('div','camera-tool-actions');private fullscreenAudio=element('div','camera-fullscreen-audio');private controlsDual?:boolean;
  private recordingLens?:number;
  private recordingPending=0;private mediaGate=new CameraMediaGate();private primaryMediaKey?:string;private replayBuffer=new CameraReplayBuffer();private replayTimer?:ReturnType<typeof setInterval>;
  private frameClock=new CameraFrameClock();private lastRecordingPoint:CameraRecordingPoint={};
@@ -126,6 +126,7 @@ export class CameraPlayer{
   mediaView(this.video).muted=true;this.video.autoplay=true;this.video.playsInline=true;this.video.setAttribute('aria-label','摄像机实时画面');
   this.retry.hidden=this.wake.hidden=true;this.overlay.append(this.dots,this.state,this.retry,this.wake);this.state.setAttribute('role','status');
   this.liveActions.append(this.powerButton,this.soundButton,this.qualityButton,this.fullscreenButton);this.viewport.append(this.video,this.overlay,this.liveActions);
+  this.fullscreenAudio.setAttribute('role','group');this.fullscreenAudio.setAttribute('aria-label','摄像机声音与通话');
   const page=element('section','device-page page-camera');page.dataset.presentationTemplate='camera';
   const backButton=tool('返回家庭','back',()=>{if(this.browser.closeAlbum())return;if(this.browserView!=='live'){void this.returnLive();}else this.back();});backButton.className='page-icon-button';
   this.talkGlyph.append(...this.talkButton.childNodes);this.talkButton.replaceChildren(this.talkGlyph);
@@ -177,14 +178,19 @@ export class CameraPlayer{
  private videoForLens(id:number):HTMLVideoElement|undefined{return id===0?this.video:this.secondary?.lensId===id?this.secondary.video:undefined;}
  private pointForLens(id:number):CameraRecordingPoint{if(!this.clip&&this.secondary?.lensId===id)return this.secondary.recordingPoint;return mediaView(this.video).readyState>=2?{...this.lastRecordingPoint,...this.frameClock.at(mediaView(this.video).currentTime)}:this.lastRecordingPoint;}
  private dualLive():boolean{return !!this.secondary&&this.browserView==='live'&&!this.clip&&!this.cloudEvent;}
- private arrangeControls(dual:boolean):void{
-  if(this.controlsDual===dual)return;this.controlsDual=dual;this.stage.dataset.dualControls=String(dual);
-  const focused=document.activeElement instanceof HTMLElement&&(this.liveActions.contains(document.activeElement)||this.outsideTools.contains(document.activeElement))?document.activeElement:undefined;
-  this.liveActions.replaceChildren(...(dual?[this.powerButton,this.shotButton,this.recordButton,this.qualityButton,this.fullscreenButton]:[this.powerButton,this.soundButton,this.qualityButton,this.fullscreenButton]));
-  this.outsideTools.replaceChildren(...(dual?[this.talkButton,this.soundButton,this.alarmButton,this.lightButton,this.ptzButton]:[this.talkButton,this.shotButton,this.recordButton,this.alarmButton,this.lightButton,this.ptzButton]));
-  this.liveActions.style.setProperty('--camera-live-tools',dual?'5':'4');if(focused?.isConnected)focused.focus({preventScroll:true});
+ private arrangeControls(dual:boolean,fullscreen:Element|null):void{
+  if(this.controlsDual===dual&&this.fullscreenAudio.parentElement===fullscreen)return;
+  const active=document.activeElement;
+  const focused=active instanceof HTMLElement&&(this.liveActions.contains(active)||this.outsideTools.contains(active)||this.fullscreenAudio.contains(active))?active:undefined;
+  const live=[this.powerButton],outside=[];
+  if(!fullscreen){outside.push(this.talkButton);(dual?outside:live).push(this.soundButton);}
+  (dual?live:outside).push(this.shotButton,this.recordButton);
+  this.liveActions.replaceChildren(...live,this.qualityButton,this.fullscreenButton);
+  this.outsideTools.replaceChildren(...outside,this.alarmButton,this.lightButton,this.ptzButton);
+  if(fullscreen){this.fullscreenAudio.append(this.soundButton,this.talkButton);fullscreen.append(this.fullscreenAudio);}else this.fullscreenAudio.remove();
+  this.liveActions.style.setProperty('--camera-live-tools',String(this.liveActions.childElementCount));if(focused?.isConnected)focused.focus({preventScroll:true});
+  if(this.controlsDual!==dual){this.controlsDual=dual;this.stage.dataset.dualControls=String(dual);for(const b of [this.shotButton,this.recordButton,this.secondaryShot,this.secondaryRecord])delete b.dataset.mediaIcon;}
   this.renderSoundIcons();
-  for(const b of [this.shotButton,this.recordButton,this.secondaryShot,this.secondaryRecord])delete b.dataset.mediaIcon;
  }
  get primaryVideo():HTMLVideoElement{return this.secondary&&this.dualLive()&&this.primaryLensId===this.secondary.lensId?this.secondary.video:this.video;}
  get hasDecodedVideo():boolean{return hasMediaFrame(this.video)||hasMediaFrame(this.secondary?.video);}
@@ -213,7 +219,9 @@ export class CameraPlayer{
  }
  private holdRecordingChange():()=>void{const epoch=this.epoch;this.recordingPending++;this.updateButtons();let released=false;return()=>{if(released)return;released=true;if(epoch===this.epoch){this.recordingPending=Math.max(0,this.recordingPending-1);this.updateButtons();}};}
  private renderLenses():void{
-  const dual=this.dualLive();this.arrangeControls(dual);
+  const dual=this.dualLive(),full=document.fullscreenElement;
+  const fullscreenLens=full===this.viewport||full===this.secondary?.viewport?full:null;
+  this.arrangeControls(dual,this.browserView==='live'&&!this.clip&&!this.cloudEvent?fullscreenLens:null);
   const splitHost=this.splitMonitorHost,selected=this.primaryLensId,secondary=this.secondary?.viewport;
   if(secondary){
    const host=splitHost??this.lensDeck;
@@ -234,7 +242,6 @@ export class CameraPlayer{
   const owner=this.recordingLens??selected,target=!this.clip&&!this.cloudEvent&&this.secondary&&owner===this.secondary.lensId?this.secondary.viewport:this.viewport;
   if(this.recordingBadge.parentElement!==target)target.append(this.recordingBadge);
   this.recordingBadge.hidden=!this.recording;
-  const full=document.fullscreenElement;
   const optionalInset=dual&&this.monitorPresentation&&!splitHost;
   const recordingLens=this.recording||this.recordingPending||this.operation&&this.recordingLens!==undefined?owner:undefined;
   const canWait=(lensId:number,viewport:HTMLElement)=>optionalInset&&selected!==lensId&&recordingLens!==lensId&&full!==viewport;
@@ -349,7 +356,7 @@ export class CameraPlayer{
   if(speaking===this.speaking)return;this.speaking=speaking;this.talkButton.classList.toggle('is-speaking',speaking);this.emitAudioState();
  }
  private renderSoundIcons():void{
-  for(const [b,outside]of [[this.soundButton,this.dualLive()],[this.replaySound,false]]as const){
+  for(const [b,outside]of [[this.soundButton,this.dualLive()||this.fullscreenAudio.contains(this.soundButton)],[this.replaySound,false]]as const){
    const kind=this.listening?'sound':'muted',key=`${outside?'outside':'inside'}-${kind}`;
    if(b.dataset.soundIcon!==key){b.dataset.soundIcon=key;b.replaceChildren(cameraSoundIcon(this.listening,outside));}
    b.setAttribute('aria-description',this.listening?'关闭声音':'打开声音');b.setAttribute('aria-label',(b.getAttribute('aria-description')??''));b.setAttribute('aria-pressed',String(this.listening));
