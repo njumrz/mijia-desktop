@@ -177,7 +177,7 @@ pub(super) fn cs2(
                 race_remote(uid, &config.servers, startup.hint(), stop)
             } else {
                 remote_ordered(
-                    || relay::connect(uid, stop),
+                    || relay::connect(uid, &config.servers, stop),
                     || relay_list::connect(uid, &config.servers, stop),
                     stop,
                 ).and_then(|(peer, route)| Ok((Connection::from_relay(peer)?, route)))
@@ -249,7 +249,7 @@ fn race_remote(
         }
         let peer = match route {
             Route::Relay => relay_list::connect(uid, servers, cancel),
-            Route::Punch => relay::connect(uid, cancel),
+            Route::Punch => relay::connect(uid, servers, cancel),
             Route::Local => unreachable!("local transport already resolved"),
         }?;
         Connection::from_relay(peer)
