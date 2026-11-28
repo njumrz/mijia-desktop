@@ -34,6 +34,7 @@ fn connect_routes(
             )?),
             Route::Punch => Connection::from_relay(super::relay::connect(
                 config.uid.as_ref().ok_or_else(AppError::stale)?,
+                &config.servers,
                 cancel,
             )?),
         },
