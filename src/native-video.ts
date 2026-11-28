@@ -3,6 +3,7 @@ import {isTauri} from '@tauri-apps/api/core';
 import {detachSurface,mediaView} from './media-surface';
 import {canUseSoftware,decoderRuntimeMissing,playFailure,systemPlaybackFailure,type PlaybackFailure} from './playback-error';
 import {REPLAY_FORWARD_BYTES} from './camera-replay-buffer';
+import {LiveVideoBuffer} from './live-video-buffer';
 let engine:typeof mpegts|undefined;
 let loading:Promise<typeof mpegts>|undefined;
 /** One shared, retryable feature load; does not create a transport or decoder. */
@@ -16,6 +17,7 @@ export interface NativeVideoPlayer {
  feed(data:ArrayBuffer,keyframe?:boolean):void;
  play():Promise<void>;
  pause():void;
+ setLiveInteractive(interactive:boolean):void;
  destroy():void;
 }
 /** Shared inert MPEG-TS IPC loader for the detail viewer and monitor tiles. */
@@ -31,17 +33,21 @@ function systemVideoPlayer(video:HTMLVideoElement,attach:(feed:(buffer:ArrayBuff
   destroy(){this.abort();}
  }
  mpegts.LoggingControl.applyConfig({enableAll:false,enableDebug:false,enableInfo:false,enableWarn:false,enableError:false});
- const player=mpegts.createPlayer({type:'mpegts',isLive:live,hasAudio:false,hasVideo:true,url:'native-session'},{customLoader:IpcLoader,enableWorker:false,enableStashBuffer:false,lazyLoad:false,liveBufferLatencyChasing:live,liveBufferLatencyMaxLatency:2,liveBufferLatencyMinRemain:.5,autoCleanupSourceBuffer:true,autoCleanupMaxBackwardDuration:live?30:8,autoCleanupMinBackwardDuration:live?15:4});
+ const player=mpegts.createPlayer({type:'mpegts',isLive:live,hasAudio:false,hasVideo:true,url:'native-session'},{customLoader:IpcLoader,enableWorker:false,enableStashBuffer:false,lazyLoad:false,autoCleanupSourceBuffer:true,autoCleanupMaxBackwardDuration:live?30:8,autoCleanupMinBackwardDuration:live?15:4});
  player.on(mpegts.Events.ERROR,error);player.attachMediaElement(video);player.load();return player;
 }
 
 /** A decoder switch never opens or replays a device session. */
-export function nativeVideoPlayer(video:HTMLVideoElement,error:(kind:PlaybackFailure)=>void,live=true,capacityChanged?:(waiting:boolean)=>void,preview=false):NativeVideoPlayer{
+export function nativeVideoPlayer(video:HTMLVideoElement,error:(kind:PlaybackFailure)=>void,live=true,capacityChanged?:(waiting:boolean)=>void,preview=false,interactive=true):NativeVideoPlayer{
  let system:mpegts.Player|undefined,soft:import('./software-video').CompatVideo|undefined,push:((data:ArrayBuffer)=>void)|undefined;
  const cacheLimit=live?4*1024*1024:REPLAY_FORWARD_BYTES;
- let closed=false,switching=false,wantsPlayback=video.autoplay,cache:ArrayBuffer[]=[],bytes=0,timer:ReturnType<typeof setTimeout>|undefined,started=false;
+ const autoplay=video.autoplay;
+ let closed=false,switching=false,wantsPlayback=autoplay,cache:ArrayBuffer[]=[],bytes=0,timer:ReturnType<typeof setTimeout>|undefined,started=false;
  let waitingForDecoder=false,needsKeyframe=false;
  const lifetime=new AbortController();
+ const playMedia=async()=>{try{await mediaView(video).play();}catch(issue){if(closed)return;const kind=playFailure(issue,video.error?.code);if(!kind||kind==='policy')throw issue;if(!soft&&canUseSoftware(kind)){await fallback();return;}error(kind);}};
+ const liveBuffer=live?new LiveVideoBuffer(video,interactive,playMedia):undefined;
+ if(liveBuffer)video.autoplay=false;
  const setDecoderWaiting=(waiting:boolean)=>{
   if(waitingForDecoder===waiting)return;
   waitingForDecoder=waiting;
@@ -66,10 +72,10 @@ export function nativeVideoPlayer(video:HTMLVideoElement,error:(kind:PlaybackFai
   },12000);
   push?.(data);
  };
- const clearSystem=()=>{push=undefined;const p=system;system=undefined;if(p)for(const command of [()=>p.pause(),()=>p.unload(),()=>p.detachMediaElement(),()=>p.destroy()]){try{command();}catch{/* Failed MSE paths may already be detached. */}}};
+ const clearSystem=()=>{liveBuffer?.stop();push=undefined;const p=system;system=undefined;if(p)for(const command of [()=>p.pause(),()=>p.unload(),()=>p.detachMediaElement(),()=>p.destroy()]){try{command();}catch{/* Failed MSE paths may already be detached. */}}};
  const fallback=async(reason:PlaybackFailure='unsupported')=>{
   if(closed||switching||soft)return;if(!isTauri()){error(reason);return;}
-  switching=true;if(timer)clearTimeout(timer);timer=undefined;const rate=video.playbackRate;wantsPlayback||=!video.paused;clearSystem();video.removeAttribute('src');video.load();video.playbackRate=rate;
+  switching=true;if(timer)clearTimeout(timer);timer=undefined;const rate=live?1:video.playbackRate;wantsPlayback||=!video.paused;clearSystem();video.removeAttribute('src');video.load();video.playbackRate=rate;
   try{
    const {CompatVideo}=await import('./software-video');if(closed)return;
    const next=await CompatVideo.open(video,{
@@ -102,8 +108,9 @@ export function nativeVideoPlayer(video:HTMLVideoElement,error:(kind:PlaybackFai
   else if(detail===engine?.ErrorDetails.MEDIA_MSE_ERROR){if(systemPlaybackFailure(video.error?.code)==='network')error('network');else void fallback();}
   else error('format');
  },live);
+ if(wantsPlayback)liveBuffer?.start();
  }}catch{void fallback();}
- const destroy=()=>{if(closed)return;closed=true;lifetime.abort();clearTimeout(timer);video.removeEventListener('loadeddata',ready);video.removeEventListener('error',failed);clearSystem();detachSurface(video);cache=[];};
- const play=async()=>{wantsPlayback=true;if(closed||switching&&!soft)return;try{await mediaView(video).play();}catch(issue){if(closed)return;const kind=playFailure(issue,video.error?.code);if(!kind||kind==='policy')throw issue;if(!soft&&canUseSoftware(kind)){await fallback();return;}error(kind);}};
- return {get waitingForDecoder(){return waitingForDecoder;},feed,play,pause:()=>{wantsPlayback=false;mediaView(video).pause();},destroy};
+ const destroy=()=>{if(closed)return;closed=true;lifetime.abort();clearTimeout(timer);video.removeEventListener('loadeddata',ready);video.removeEventListener('error',failed);clearSystem();detachSurface(video);video.autoplay=autoplay;cache=[];};
+ const play=async()=>{wantsPlayback=true;if(closed||switching&&!soft)return;if(liveBuffer&&system){liveBuffer.start();return;}await playMedia();};
+ return {get waitingForDecoder(){return waitingForDecoder;},feed,play,pause:()=>{wantsPlayback=false;liveBuffer?.stop();mediaView(video).pause();},setLiveInteractive:value=>liveBuffer?.setInteractive(value),destroy};
 }
