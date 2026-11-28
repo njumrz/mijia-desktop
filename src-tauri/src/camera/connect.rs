@@ -177,8 +177,8 @@ pub(super) fn cs2(
                 race_remote(uid, &config.servers, startup.hint(), stop)
             } else {
                 remote_ordered(
-                    || relay_list::connect(uid, &config.servers, stop),
                     || relay::connect(uid, stop),
+                    || relay_list::connect(uid, &config.servers, stop),
                     stop,
                 ).and_then(|(peer, route)| Ok((Connection::from_relay(peer)?, route)))
             };
@@ -207,17 +207,16 @@ pub(super) fn cs2(
     )
 }
 
-// Keep the existing detail/card order. A failed relay may fall through to
-// peer-to-peer transport, never to a second video-start command.
+// Prefer direct P2P for detail and card sessions. Fall back only before authentication.
 fn remote_ordered<T>(
-    relay: impl FnOnce() -> Result<T>,
     punch: impl FnOnce() -> Result<T>,
+    relay: impl FnOnce() -> Result<T>,
     stop: &AtomicBool,
 ) -> Result<(T, Route)> {
-    match relay() {
-        Ok(peer) => Ok((peer, Route::Relay)),
+    match punch() {
+        Ok(peer) => Ok((peer, Route::Punch)),
         Err(_) if stop.load(Ordering::Acquire) => Err(AppError::stale()),
-        Err(error) => punch().map(|peer| (peer, Route::Punch)).map_err(|_| error),
+        Err(_) => relay().map(|peer| (peer, Route::Relay)),
     }
 }
 
@@ -315,9 +314,6 @@ fn race_candidates<T: Send>(
     stop: &AtomicBool,
     connect: impl Fn(Route, &AtomicBool) -> Result<T> + Sync,
 ) -> Result<(T, Route)> {
-    if routes.is_empty() {
-        return Err(err("videoTransportUnavailable", "没有可用的视频连接路径。"));
-    }
     let cancels = routes
         .iter()
         .map(|_| AtomicBool::new(false))
@@ -462,7 +458,7 @@ mod tests {
             let stop = AtomicBool::new(false);
             let result = authenticated(
                 Err::<(), _>(status), |_| panic!("never probe"),
-                || remote_ordered(|| Ok(9), || panic!("relay already connected"), &stop),
+                || remote_ordered(|| Err(AppError::protocol()), || Ok(9), &stop),
                 |_, route| { assert_eq!(route, Route::Relay); Ok(()) },
                 true, &stop,
             ).unwrap();
@@ -471,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn unanswered_or_mismatched_lan_still_reaches_relay_then_punch() {
+    fn unanswered_or_mismatched_lan_still_reaches_punch_without_relay() {
         for (reason, status) in [
             ("videoLanMismatch", LanStatus::IdentityMismatch),
             ("videoConnectTimeout", LanStatus::NoReply),
@@ -481,7 +477,7 @@ mod tests {
             let mut calls = vec![];
             let result = authenticated(
                 Ok(()), |_| Err(err(reason, "fixture")),
-                || remote_ordered(|| Err(AppError::protocol()), || Ok(2), &stop),
+                || remote_ordered(|| Ok(2), || panic!("direct already connected"), &stop),
                 |_, route| { calls.push(route); Ok(()) },
                 true, &stop,
             ).unwrap();
