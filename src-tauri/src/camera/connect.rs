@@ -1,58 +1,31 @@
-//! Race transport acquisition only. Exactly one returned socket performs MISS auth/video start.
+//! Acquire a direct transport before trying a relay. Only the selected socket starts MISS.
 use super::{startup::Route, transport::Connection, *};
 use std::sync::mpsc;
 
-pub(super) fn race(
+pub(super) fn preferred(
     config: &Config,
     stop: &AtomicBool,
     hint: Option<Route>,
 ) -> Result<(Connection, Route)> {
-    race_routes(config, stop, true, |route| monitor_delay(route, hint))
+    connect_routes(config, stop, true, hint)
 }
 
-fn monitor_delay(route: Route, hint: Option<Route>) -> Duration {
-    Duration::from_millis(if hint == Some(route) || hint.is_none() && route != Route::Punch {
-        0
-    } else if hint.is_some() {
-        250
-    } else {
-        1000
-    })
+pub(super) fn preferred_remote(config: &Config, stop: &AtomicBool) -> Result<(Connection, Route)> {
+    connect_routes(config, stop, false, None)
 }
 
-pub(super) fn race_live(config: &Config, stop: &AtomicBool) -> Result<(Connection, Route)> {
-    race_routes(config, stop, true, |route| live_delay(route, config.host.is_some()))
-}
-
-fn live_delay(route: Route, has_local: bool) -> Duration {
-    match (route, has_local) {
-        (Route::Local, _) | (Route::Relay, false) => Duration::ZERO,
-        (Route::Punch, false) => Duration::from_secs(1),
-        // The LAN handshake retries after one second. Give it a chance to
-        // finish before asking a public relay to open a camera session.
-        (_, true) => Duration::from_millis(1200),
-    }
-}
-
-pub(super) fn race_remote(config: &Config, stop: &AtomicBool) -> Result<(Connection, Route)> {
-    race_routes(config, stop, false, |route| monitor_delay(route, None))
-}
-
-fn race_routes(
+fn connect_routes(
     config: &Config,
     stop: &AtomicBool,
     allow_local: bool,
-    delay: impl Fn(Route) -> Duration + Sync,
+    hint: Option<Route>,
 ) -> Result<(Connection, Route)> {
-    let routes = [Route::Local, Route::Relay, Route::Punch]
-        .into_iter()
-        .filter(|r| match r {
-            Route::Local => allow_local && config.host.is_some(),
-            _ => config.uid.is_some(),
-        })
-        .collect::<Vec<_>>();
-    race_candidates(&routes, stop, delay, |route, cancel| {
-        match route {
+    select_transport(
+        allow_local && config.host.is_some(),
+        config.uid.is_some(),
+        hint,
+        stop,
+        |route, cancel| match route {
             Route::Local => Connection::connect(config.host.ok_or_else(AppError::stale)?, cancel),
             Route::Relay => Connection::from_relay(super::relay_list::connect(
                 config.uid.as_ref().ok_or_else(AppError::stale)?,
@@ -63,8 +36,47 @@ fn race_routes(
                 config.uid.as_ref().ok_or_else(AppError::stale)?,
                 cancel,
             )?),
-        }
-    })
+        },
+    )
+}
+
+fn select_transport<T: Send>(
+    has_local: bool,
+    has_remote: bool,
+    hint: Option<Route>,
+    stop: &AtomicBool,
+    connect: impl Fn(Route, &AtomicBool) -> Result<T> + Sync,
+) -> Result<(T, Route)> {
+    if stop.load(Ordering::Acquire) {
+        return Err(AppError::stale());
+    }
+
+    let direct = match (has_local, has_remote) {
+        (true, true) => race_candidates(
+            &[Route::Local, Route::Punch],
+            stop,
+            |route| {
+                if route == Route::Local && hint == Some(Route::Punch) {
+                    Duration::from_millis(250)
+                } else {
+                    Duration::ZERO
+                }
+            },
+            &connect,
+        ),
+        (true, false) => connect(Route::Local, stop).map(|value| (value, Route::Local)),
+        (false, true) => connect(Route::Punch, stop).map(|value| (value, Route::Punch)),
+        (false, false) => return Err(err("videoTransportUnavailable", "没有可用的视频连接路径。")),
+    };
+
+    if stop.load(Ordering::Acquire) {
+        return Err(AppError::stale());
+    }
+    // Keep the entire bounded direct handshake ahead of relay allocation.
+    match direct {
+        Err(_) if has_remote => connect(Route::Relay, stop).map(|value| (value, Route::Relay)),
+        result => result,
+    }
 }
 /// A private address can belong to a different home on the current LAN.
 /// Validate one transport at a time; a rejected local peer never suppresses the signed remote route.
@@ -95,9 +107,6 @@ fn race_candidates<T: Send>(
     delay: impl Fn(Route) -> Duration + Sync,
     connect: impl Fn(Route, &AtomicBool) -> Result<T> + Sync,
 ) -> Result<(T, Route)> {
-    if routes.is_empty() {
-        return Err(err("videoTransportUnavailable", "没有可用的视频连接路径。"));
-    }
     let cancels = routes
         .iter()
         .map(|_| AtomicBool::new(false))
@@ -242,32 +251,57 @@ mod tests {
     }
 
     #[test]
-    fn live_lan_wins_before_public_sessions_are_requested() {
+    fn preferred_transport_never_starts_relay_when_punch_connects() {
         let stop = AtomicBool::new(false);
-        let routes = [Route::Local, Route::Relay, Route::Punch];
-        let result = race_candidates(&routes, &stop, |r| live_delay(r, true), |route, _| {
-            assert_eq!(route, Route::Local);
+        let result = select_transport(false, true, Some(Route::Relay), &stop, |route, _| {
+            assert_eq!(route, Route::Punch);
             Ok(())
+        })
+        .unwrap();
+        assert_eq!(result, ((), Route::Punch));
+    }
+
+    #[test]
+    fn relay_starts_after_both_direct_routes_fail() {
+        let stop = AtomicBool::new(false);
+        let direct_attempts = std::sync::atomic::AtomicUsize::new(0);
+        let result = select_transport(true, true, None, &stop, |route, _| {
+            if route == Route::Relay {
+                assert_eq!(direct_attempts.load(Ordering::Acquire), 2);
+                return Ok(());
+            }
+            direct_attempts.fetch_add(1, Ordering::Release);
+            Err(err("videoPunchTimeout", "direct route unavailable"))
+        })
+        .unwrap();
+        assert_eq!(result, ((), Route::Relay));
+    }
+
+    #[test]
+    fn local_connection_can_win_without_opening_a_relay() {
+        let stop = AtomicBool::new(false);
+        let result = select_transport(true, true, None, &stop, |route, cancel| match route {
+            Route::Local => Ok(()),
+            Route::Punch => {
+                while !cancel.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(AppError::stale())
+            }
+            Route::Relay => panic!("a direct LAN connection succeeded"),
         })
         .unwrap();
         assert_eq!(result, ((), Route::Local));
     }
 
     #[test]
-    fn live_lan_head_start_does_not_wait_for_the_lan_timeout() {
+    fn cancelled_punch_does_not_allocate_relay() {
         let stop = AtomicBool::new(false);
-        let routes = [Route::Local, Route::Relay];
-        let result = race_candidates(&routes, &stop, |r| live_delay(r, true), |route, cancel| {
-            if route == Route::Local {
-                while !cancel.load(Ordering::Acquire) {
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                return Err(AppError::stale());
-            }
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(result, ((), Route::Relay));
-        assert_eq!(live_delay(Route::Relay, false), Duration::ZERO);
+        let result = select_transport::<()>(false, true, None, &stop, |route, cancel| {
+            assert_eq!(route, Route::Punch);
+            cancel.store(true, Ordering::Release);
+            Err(AppError::stale())
+        });
+        assert!(result.is_err());
     }
 }

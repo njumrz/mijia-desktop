@@ -672,11 +672,12 @@ impl Sessions {
         std::thread::spawn(move || {
             let result = (|| -> Result<()> {
                 let (mut connection, route) = connect::authenticated(
-                    || match config.startup.as_ref() {
-                        Some(startup) => connect::race(&config, &worker_stop, startup.hint()),
-                        None => connect::race_live(&config, &worker_stop),
-                    },
-                    || connect::race_remote(&config, &worker_stop),
+                    || connect::preferred(
+                        &config,
+                        &worker_stop,
+                        config.startup.as_ref().and_then(startup::Startup::hint),
+                    ),
+                    || connect::preferred_remote(&config, &worker_stop),
                     |connection, route| {
                         if let Some(startup) = config.startup.as_ref() {
                             startup.mark(|t, ms| {
