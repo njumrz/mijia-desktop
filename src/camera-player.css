@@ -2,11 +2,11 @@
 .camera-care-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:260px;padding:28px 16px;gap:22px;color:var(--text-secondary,#999);text-align:center}
 .camera-care-empty>.icon{width:90px;height:90px;flex:none}
 .camera-care-empty>p{margin:0;font-size:13px;line-height:20px;font-weight:500}
-.camera-device-name{min-width:0}.camera-device-name>h2{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.camera-connection-status{display:flex;align-items:center;gap:8px;padding:5px 12px;color:var(--text-secondary,#888);font-size:11px;line-height:16px;white-space:nowrap}
+.camera-device-name{position:relative;min-width:0}.camera-device-name>h2{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.camera-connection-status{position:absolute;inset:100% auto auto 50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;color:var(--text-secondary,#888);font-size:10px;font-weight:400;line-height:12px;white-space:nowrap}
 .camera-receive-rate{font-variant-numeric:tabular-nums}.camera-receive-route{font-weight:600}
 .camera-connection-status[hidden],:is([data-camera-view=playback],[data-camera-view=care]) .camera-connection-status{display:none}
-:is(.camera-video-viewport,.camera-secondary-viewport):fullscreen>.camera-connection-status{position:absolute;inset:auto auto 52px 8px;z-index:4;padding:3px 8px;border-radius:6px;color:#fff;background:#0009;pointer-events:none}
+:is(.camera-video-viewport,.camera-secondary-viewport):fullscreen>.camera-connection-status{inset:auto auto 52px 8px;transform:none;z-index:4;padding:3px 8px;border-radius:6px;color:#fff;background:#0009;pointer-events:none}
 .camera-wake[hidden]{display:none}.camera-icon-button[aria-busy=true]{opacity:.45;pointer-events:none}.camera-wake:disabled{opacity:.45}
 .camera-lens-deck{position:relative;background:#000;min-width:0;isolation:isolate}.camera-secondary-viewport{position:relative;min-width:0;background:#000}.camera-secondary-viewport[hidden],.camera-lens-swap[hidden],.camera-tool-actions>button[hidden]{display:none}
 .camera-lens-deck[data-dual=true][data-layout=stack]{display:flex;flex-direction:column;gap:1px}.camera-lens-deck[data-layout=stack]>.camera-video-viewport,.camera-lens-deck[data-layout=stack]>.camera-secondary-viewport{position:relative;width:100%;height:auto;flex:none;inset:auto}

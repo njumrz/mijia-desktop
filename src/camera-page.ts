@@ -74,7 +74,7 @@ export class CameraPlayer{
  private receiveRate=element('span','camera-receive-rate','0 KB/S');
  private receiveRoute=element('span','camera-receive-route');
  private connectionStatus=element('div','camera-connection-status',this.receiveRate,this.receiveRoute);
- private nameBlock=element('div','camera-device-name',this.name);
+ private nameBlock=element('div','camera-device-name',this.name,this.connectionStatus);
  private connectionPreference:CameraConnectionPreference='auto';
  private viewport=element('div','camera-video-viewport');private overlay=element('div','camera-video-overlay');private dots=cameraConnectDots();
  private handoffFrame?:HTMLCanvasElement;
@@ -102,7 +102,6 @@ export class CameraPlayer{
  private auxiliary?:CameraAuxSnapshot;private auxiliaryBusy=false;private auxiliarySettling=false;
  private auxiliaryVersion=0;private optionAnchor?:HTMLButtonElement;
  private qualityHost?:HTMLElement;
- private statusHost:HTMLElement;
  private connectionDialog=false;
  private connectionSelectable=false;
  private alarmButton=tool('警报','warning',()=>{void this.changeAuxiliary('alarm');});private lightButton=tool('补光灯','light',()=>{void this.changeAuxiliary('light');});
@@ -199,8 +198,7 @@ export class CameraPlayer{
   this.viewport.append(this.cloudControls.root,this.cloudControls.top);
   this.miniButton.setAttribute('aria-label','小窗模式');
   this.miniButton.innerHTML='<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2.5"/><rect x="11" y="11" width="8" height="6" rx="1.2" fill="currentColor" stroke="none"/></svg>';
-  this.statusHost=element('div','camera-live-card',this.lensDeck,this.connectionStatus,tools);
-  this.qualityHost=page;page.append(element('header','device-page-header',backButton,this.headerTitle),element('div','device-page-scroll device-controls-region',this.statusHost,this.ptzPanel,element('div','camera-page-footer',this.playbackButton,this.careButton),this.playbackPanel,this.carePanel),this.qualityPanel);this.stage.append(page);
+  this.qualityHost=page;page.append(element('header','device-page-header',backButton,this.headerTitle),element('div','device-page-scroll device-controls-region',element('div','camera-live-card',this.lensDeck,tools),this.ptzPanel,element('div','camera-page-footer',this.playbackButton,this.careButton),this.playbackPanel,this.carePanel),this.qualityPanel);this.stage.append(page);
   this.video.addEventListener('loadedmetadata',()=>this.updateVideoAspect());
   for(const event of ['play','pause'])this.video.addEventListener(event,()=>{if(!this.operation)this.syncCloudSelection();});
 
@@ -501,11 +499,8 @@ export class CameraPlayer{
   const full=document.fullscreenElement,host=full===this.viewport||full===this.secondary?.viewport?full:this.qualityHost;
   if(host&&this.qualityPanel.parentElement!==host)host.append(this.qualityPanel);
   this.qualityPanel.classList.toggle('camera-quality-fullscreen',host===full);
-  if(host&&host===full){
-   if(this.connectionStatus.parentElement!==host)host.append(this.connectionStatus);
-  }else if(this.connectionStatus.parentElement!==this.statusHost){
-   this.statusHost.insertBefore(this.connectionStatus,this.outsideTools);
-  }
+  const statusHost=host===full&&full?full:this.nameBlock;
+  if(this.connectionStatus.parentElement!==statusHost)statusHost.append(this.connectionStatus);
  }
  private closeCameraOptions(focus=true):void{
   const anchor=this.optionAnchor??this.qualityButton;
@@ -869,7 +864,7 @@ export class CameraPlayer{
   this.player?.destroy();this.player=undefined;
   this.video.loop=false;this.video.removeAttribute('src');this.video.load();
  }
- dispose():void{this.touchTools.clear();this.resourceResume=undefined;this.backgrounded=false;this.monitorPreviewPaused=false;++this.monitorPreviewVersion;this.leaveLensFullscreen();this.activatePower(false);this.stop();this.zoom.close();if(this.qualityHost)this.qualityHost.append(this.qualityPanel);this.statusHost.insertBefore(this.connectionStatus,this.outsideTools);this.secondary?.dispose();this.secondary?.viewport.remove();this.secondary=undefined;this.secondaryTools=undefined;this.optionAnchor=undefined;++this.auxiliaryVersion;this.auxiliaryBusy=false;this.care.clear();this.context=undefined;this.featureLoad=undefined;this.autoAttempted=false;window.removeEventListener('blur',this.blur);window.removeEventListener('desktop-fullscreen-state',this.fullscreenChanged);document.removeEventListener('fullscreenchange',this.fullscreenChanged);this.mounted=false;}
+ dispose():void{this.touchTools.clear();this.resourceResume=undefined;this.backgrounded=false;this.monitorPreviewPaused=false;++this.monitorPreviewVersion;this.leaveLensFullscreen();this.activatePower(false);this.stop();this.zoom.close();if(this.qualityHost)this.qualityHost.append(this.qualityPanel);this.nameBlock.append(this.connectionStatus);this.secondary?.dispose();this.secondary?.viewport.remove();this.secondary=undefined;this.secondaryTools=undefined;this.optionAnchor=undefined;++this.auxiliaryVersion;this.auxiliaryBusy=false;this.care.clear();this.context=undefined;this.featureLoad=undefined;this.autoAttempted=false;window.removeEventListener('blur',this.blur);window.removeEventListener('desktop-fullscreen-state',this.fullscreenChanged);document.removeEventListener('fullscreenchange',this.fullscreenChanged);this.mounted=false;}
  async previewDiagnostic(host?:HTMLElement):Promise<void>{
   const context=this.context,epoch=this.epoch;
   if(!context)return;
