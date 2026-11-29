@@ -445,9 +445,10 @@ mod desktop {
         generation: u64,
         did: String,
         quality: Option<String>,
+        connection_preference: Option<crate::camera::ConnectionPreference>,
     ) -> Result<String> {
         let state = crate::camera_gallery::camera_state(window.app_handle(), window.label(), gallery_id.as_deref()).await?;
-        state.start_camera(home_id, generation, did, quality).await
+        state.start_camera(home_id, generation, did, quality, connection_preference).await
     }
 
     #[tauri::command]

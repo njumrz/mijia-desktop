@@ -23,6 +23,7 @@ fn connect_routes(
     select_transport(
         allow_local && config.host.is_some(),
         config.uid.is_some(),
+        config.connection_preference,
         hint,
         stop,
         |route, cancel| match route {
@@ -44,12 +45,20 @@ fn connect_routes(
 fn select_transport<T: Send>(
     has_local: bool,
     has_remote: bool,
+    preference: ConnectionPreference,
     hint: Option<Route>,
     stop: &AtomicBool,
     connect: impl Fn(Route, &AtomicBool) -> Result<T> + Sync,
 ) -> Result<(T, Route)> {
     if stop.load(Ordering::Acquire) {
         return Err(AppError::stale());
+    }
+    if preference == ConnectionPreference::Relay {
+        return if has_remote {
+            connect(Route::Relay, stop).map(|value| (value, Route::Relay))
+        } else {
+            Err(err("videoTransportUnavailable", "没有可用的中继连接。"))
+        };
     }
 
     let direct = match (has_local, has_remote) {
@@ -75,7 +84,9 @@ fn select_transport<T: Send>(
     }
     // Keep the entire bounded direct handshake ahead of relay allocation.
     match direct {
-        Err(_) if has_remote => connect(Route::Relay, stop).map(|value| (value, Route::Relay)),
+        Err(_) if has_remote && preference == ConnectionPreference::Auto => {
+            connect(Route::Relay, stop).map(|value| (value, Route::Relay))
+        }
         result => result,
     }
 }
@@ -159,6 +170,50 @@ fn race_candidates<T: Send>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_direct_never_falls_back_to_relay() {
+        let stop = AtomicBool::new(false);
+        let result = select_transport(
+            false,
+            true,
+            ConnectionPreference::Direct,
+            Some(Route::Relay),
+            &stop,
+            |route, _| {
+                assert_eq!(route, Route::Punch);
+                Err::<(), _>(err("videoPunchTimeout", "直连超时"))
+            },
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn manual_relay_uses_only_the_relay_and_requires_remote_credentials() {
+        let stop = AtomicBool::new(false);
+        let (_, selected) = select_transport(
+            true,
+            true,
+            ConnectionPreference::Relay,
+            Some(Route::Punch),
+            &stop,
+            |route, _| {
+                assert_eq!(route, Route::Relay);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(selected, Route::Relay);
+        let unavailable = select_transport(
+            true,
+            false,
+            ConnectionPreference::Relay,
+            None,
+            &stop,
+            |_, _| -> Result<()> { panic!("no signed remote route") },
+        );
+        assert!(unavailable.is_err());
+    }
     #[test]
     fn rejected_foreign_local_address_falls_back_to_signed_remote_once() {
         let stop = AtomicBool::new(false);
@@ -254,7 +309,7 @@ mod tests {
     #[test]
     fn preferred_transport_never_starts_relay_when_punch_connects() {
         let stop = AtomicBool::new(false);
-        let result = select_transport(false, true, Some(Route::Relay), &stop, |route, _| {
+        let result = select_transport(false, true, ConnectionPreference::Auto, Some(Route::Relay), &stop, |route, _| {
             assert_eq!(route, Route::Punch);
             Ok(())
         })
@@ -266,7 +321,7 @@ mod tests {
     fn relay_starts_after_both_direct_routes_fail() {
         let stop = AtomicBool::new(false);
         let direct_attempts = std::sync::atomic::AtomicUsize::new(0);
-        let result = select_transport(true, true, None, &stop, |route, _| {
+        let result = select_transport(true, true, ConnectionPreference::Auto, None, &stop, |route, _| {
             if route == Route::Relay {
                 assert_eq!(direct_attempts.load(Ordering::Acquire), 2);
                 return Ok(());
@@ -281,7 +336,7 @@ mod tests {
     #[test]
     fn local_connection_can_win_without_opening_a_relay() {
         let stop = AtomicBool::new(false);
-        let result = select_transport(true, true, None, &stop, |route, cancel| match route {
+        let result = select_transport(true, true, ConnectionPreference::Auto, None, &stop, |route, cancel| match route {
             Route::Local => Ok(()),
             Route::Punch => {
                 while !cancel.load(Ordering::Acquire) {
@@ -298,11 +353,18 @@ mod tests {
     #[test]
     fn cancelled_punch_does_not_allocate_relay() {
         let stop = AtomicBool::new(false);
-        let result = select_transport::<()>(false, true, None, &stop, |route, cancel| {
-            assert_eq!(route, Route::Punch);
-            cancel.store(true, Ordering::Release);
-            Err(AppError::stale())
-        });
+        let result = select_transport::<()>(
+            false,
+            true,
+            ConnectionPreference::Auto,
+            None,
+            &stop,
+            |route, cancel| {
+                assert_eq!(route, Route::Punch);
+                cancel.store(true, Ordering::Release);
+                Err(AppError::stale())
+            },
+        );
         assert!(result.is_err());
     }
 }

@@ -583,6 +583,7 @@ impl AppState {
         generation: u64,
         did: String,
         quality: Option<String>,
+        connection_preference: Option<crate::camera::ConnectionPreference>,
     ) -> Result<String> {
         #[cfg(feature = "desktop")]
         let _detail = {
@@ -666,6 +667,7 @@ impl AppState {
             )
             .await?;
         config.select_quality(quality.as_deref().unwrap_or("auto"))?;
+        config.connection_preference = connection_preference.unwrap_or_default();
         // Hold the identity lock through session registration; a family switch
         // or logout cannot leave a just-negotiated stream behind.
         let inner = self.inner.lock().await;

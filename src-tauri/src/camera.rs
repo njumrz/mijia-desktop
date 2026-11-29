@@ -29,7 +29,7 @@ use crate::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chacha20::cipher::{KeyIvInit, StreamCipher};
 use ring::{agreement, rand::SystemRandom};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     net::Ipv4Addr,
@@ -59,6 +59,15 @@ pub fn category_supported(device: &Device) -> bool {
 fn err(kind: &str, message: &str) -> AppError {
     AppError::new(kind, message, true)
 }
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConnectionPreference {
+    #[default]
+    Auto,
+    Direct,
+    Relay,
+}
+
 pub struct Config {
     model: String,
     firmware: Option<String>,
@@ -70,6 +79,7 @@ pub struct Config {
     public: String,
     sign: Zeroizing<String>,
     startup: Option<startup::Startup>,
+    pub(crate) connection_preference: ConnectionPreference,
 }
 fn battery_wake_method(model: &str) -> Option<&'static str> {
     if model == "madv.cateye.mi3iot" {
@@ -244,6 +254,7 @@ pub(crate) async fn negotiate_with_host(
         public,
         sign: Zeroizing::new(sign.to_owned()),
         startup: None,
+        connection_preference: ConnectionPreference::Auto,
     })
 }
 fn authenticate(
@@ -695,7 +706,10 @@ impl Sessions {
                     startup.remember(route);
                     startup.permits.clear();
                 }
-                let _ = tx.try_send(Event::state("authenticated"));
+                let _ = tx.try_send(Event {
+                    route: Some(route.label()),
+                    ..Event::state("authenticated")
+                });
                 if let Some(monitor) = &config.startup {
                     config.quality = if monitor.background.load(Ordering::Acquire) {
                         monitor.lowest_quality
@@ -1215,6 +1229,7 @@ mod tests {
             public: String::new(),
             sign: Zeroizing::new(String::new()),
             startup: None,
+            connection_preference: ConnectionPreference::Auto,
         };
         assert!(sessions
             .start_reserved("h".into(), 1, "d".into(), config, first, None)

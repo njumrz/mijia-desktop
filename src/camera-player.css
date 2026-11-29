@@ -2,9 +2,11 @@
 .camera-care-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:260px;padding:28px 16px;gap:22px;color:var(--text-secondary,#999);text-align:center}
 .camera-care-empty>.icon{width:90px;height:90px;flex:none}
 .camera-care-empty>p{margin:0;font-size:13px;line-height:20px;font-weight:500}
-/* Keep the name centered on its own, as in the airer's title. The rate sits
-   below it without contributing to the header's layout height. */
-.camera-device-name{position:relative;min-width:0}.camera-device-name>h2{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.camera-receive-rate{position:absolute;top:100%;left:0;right:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:400;line-height:12px;color:var(--text-secondary,#888);font-variant-numeric:tabular-nums}
+.camera-device-name{min-width:0}.camera-device-name>h2{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.camera-connection-status{display:flex;align-items:center;gap:8px;padding:5px 12px;color:var(--text-secondary,#888);font-size:11px;line-height:16px;white-space:nowrap}
+.camera-receive-rate{font-variant-numeric:tabular-nums}.camera-receive-route{font-weight:600}
+.camera-connection-status[hidden],:is([data-camera-view=playback],[data-camera-view=care]) .camera-connection-status{display:none}
+:is(.camera-video-viewport,.camera-secondary-viewport):fullscreen>.camera-connection-status{position:absolute;inset:auto auto 52px 8px;z-index:4;padding:3px 8px;border-radius:6px;color:#fff;background:#0009;pointer-events:none}
 .camera-wake[hidden]{display:none}.camera-icon-button[aria-busy=true]{opacity:.45;pointer-events:none}.camera-wake:disabled{opacity:.45}
 .camera-lens-deck{position:relative;background:#000;min-width:0;isolation:isolate}.camera-secondary-viewport{position:relative;min-width:0;background:#000}.camera-secondary-viewport[hidden],.camera-lens-swap[hidden],.camera-tool-actions>button[hidden]{display:none}
 .camera-lens-deck[data-dual=true][data-layout=stack]{display:flex;flex-direction:column;gap:1px}.camera-lens-deck[data-layout=stack]>.camera-video-viewport,.camera-lens-deck[data-layout=stack]>.camera-secondary-viewport{position:relative;width:100%;height:auto;flex:none;inset:auto}
@@ -44,7 +46,7 @@
 @media(prefers-reduced-motion:reduce){.camera-icon-button.is-speaking .camera-talk-glyph,.monitor-tile-button.is-speaking .camera-talk-glyph{animation:none;transform:none}}
 .camera-live-actions .camera-icon-button .icon{width:22px;height:22px}.camera-tool-actions .camera-icon-button .icon{width:20px;height:20px}.camera-live-actions .camera-icon-button,.camera-tool-actions .camera-icon-button{padding:6px}
 .camera-icon-button[aria-pressed=true]{color:#12b78b}.camera-live-actions .camera-icon-button[aria-pressed=true]{color:var(--on-color,white)}.camera-live-actions .camera-icon-button[data-recording=true]{color:#ed3741}
-.camera-quality-button{font-size:11px;font-weight:600}.camera-quality-button>span{border:1px solid currentColor;border-radius:3px;padding:0 3px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:is(.camera-quality-button,.camera-connection-button){font-size:11px;font-weight:600}:is(.camera-quality-button,.camera-connection-button)>span{border:1px solid currentColor;border-radius:3px;padding:0 3px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :is(.camera-video-overlay,.camera-secondary-state){position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;background:rgba(0,0,0,.3);color:white}
 .camera-secondary-state{padding:8px;pointer-events:none}
 :is(.camera-video-overlay,.camera-secondary-state,.camera-connect-dots,.camera-state)[hidden]{display:none}
@@ -80,6 +82,7 @@
 .camera-video-viewport{overflow:hidden}
 .camera-channel-tabs{display:flex;justify-content:center;gap:12px;padding:12px 18px 0}.camera-channel-tabs button{min-height:36px;border:0;border-radius:20px;padding:0 20px;background:var(--surface-subtle,#f4f4f4);color:var(--text-secondary,#777);font:inherit;font-size:13px}.camera-channel-tabs button[aria-pressed=true]{color:var(--on-color,#fff);background:#28b9c2}
 :is(.camera-video-viewport,.camera-secondary-viewport):is(:hover,:focus-within) :is(.camera-live-actions,.camera-playback-timeline){opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0)}
+.camera-live-actions.camera-toolbar-focus{visibility:visible;transition:none}
 @media(hover:none){.camera-live-actions,.camera-playback-timeline{opacity:1;visibility:visible;pointer-events:auto;transform:none}}
 @media(prefers-reduced-motion:reduce){.camera-live-actions,.camera-playback-timeline{transition:none}}
 
