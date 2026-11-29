@@ -575,6 +575,7 @@ impl AppState {
         quality: Option<String>,
         intent: crate::camera::power::PlaybackIntent,
         request_id: Option<String>,
+        connection_preference: crate::camera::ConnectionPreference,
     ) -> Result<String> {
         let opening = self.cameras.reserve_opening(&home_id, generation, &did, request_id)?;
         #[cfg(feature = "desktop")]
@@ -584,7 +585,7 @@ impl AppState {
             Box::pin(crate::camera_card_preview::release_camera(&home_id, &did)).await;
             reservation
         };
-        let result = self.start_scoped_camera(home_id, generation, did, quality, intent, opening.clone()).await;
+        let result = self.start_scoped_camera(home_id, generation, did, quality, intent, opening.clone(), connection_preference).await;
         self.cameras.finish_opening(&opening);
         result
     }
@@ -654,6 +655,7 @@ impl AppState {
         quality: Option<String>,
         intent: crate::camera::power::PlaybackIntent,
         opening_stop: Arc<std::sync::atomic::AtomicBool>,
+        connection_preference: crate::camera::ConnectionPreference,
     ) -> Result<String> {
         use std::sync::atomic::Ordering;
         let _lifecycle = self.camera_lifecycle.lock().await;
@@ -681,10 +683,12 @@ impl AppState {
                 return Err(AppError::stale());
             }
             gate.check(revision)?;
-            if let Some(id) = self.cameras.subscribe_live(
-                &self.camera_connections, cloud.clone(), &home_id, generation, &device, ticket,
-            )? {
-                return Ok(id);
+            if connection_preference == crate::camera::ConnectionPreference::Auto {
+                if let Some(id) = self.cameras.subscribe_live(
+                    &self.camera_connections, cloud.clone(), &home_id, generation, &device, ticket,
+                )? {
+                    return Ok(id);
+                }
             }
             inner.homes.iter().find(|h| h.id == home_id).cloned().ok_or_else(AppError::stale)?
         };
@@ -698,6 +702,7 @@ impl AppState {
         )).await.map_err(|_| AppError::new("videoConnectTimeout", "摄像机视频连接超时。", true))?;
         let mut config = self.handle_monitor_transport(&cloud, account_epoch, opening).await?;
         config.select_quality(quality.as_deref().unwrap_or("auto"))?;
+        config.select_connection(connection_preference)?;
         if !current() { return Err(AppError::stale()); }
         crate::camera::cloud_live::prepare(&mut config, &cloud, &home, &device, &panel, &reading);
         config.cancellable(opening_stop);

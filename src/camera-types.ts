@@ -1,6 +1,7 @@
 import type{AppError,CameraDiagnostic,CameraLegacyMode,CameraTutkRemote}from './types';
 // Maximum returned by one camera session read. Keep in sync with the native batch.
 export const CAMERA_READ_BATCH=12;
+export type CameraConnectionPreference='auto'|'direct'|'relay';
 export interface CameraSessionControls {talk:boolean;ptz:boolean}
 export interface CameraMediaEvidence {
   controls?:CameraSessionControls;

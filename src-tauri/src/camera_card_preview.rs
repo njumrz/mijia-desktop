@@ -336,6 +336,7 @@ pub(crate) async fn camera_card_preview_open(
                     single_wake: manual.unwrap_or(false),
                 },
                 Arc::new(AtomicBool::new(false)),
+                camera::ConnectionPreference::Auto,
             )
             .await?;
         preview

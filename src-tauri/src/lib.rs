@@ -469,12 +469,13 @@ mod desktop {
         manual: Option<bool>,
         single_wake: Option<bool>,
         request_id: Option<String>,
+        connection_preference: Option<crate::camera::ConnectionPreference>,
     ) -> Result<String> {
         let state = crate::camera_gallery::camera_state(window.app_handle(), window.label(), gallery_id.as_deref()).await?;
         state.start_camera(home_id, generation, did, quality, crate::camera::power::PlaybackIntent {
             single_wake: single_wake.unwrap_or(false) && request_id.is_some(),
             manual: manual.unwrap_or(false),
-        }, request_id).await
+        }, request_id, connection_preference.unwrap_or_default()).await
     }
 
     #[tauri::command]

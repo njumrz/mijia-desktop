@@ -38,7 +38,7 @@ use crate::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chacha20::cipher::{KeyIvInit, StreamCipher};
 use ring::{agreement, rand::SystemRandom};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     net::Ipv4Addr,
@@ -201,6 +201,15 @@ fn unrecognized_video_codec(codec: u32) -> bool {
 fn video_codec_unsupported() -> AppError {
     err("videoCodecUnsupported", "此镜头的视频编码暂不支持。")
 }
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConnectionPreference {
+    #[default]
+    Auto,
+    Direct,
+    Relay,
+}
+
 pub struct Config {
     protocol: Protocol,
     tutk_remote: Option<crate::error::CameraTutkRemote>,
@@ -214,6 +223,7 @@ pub struct Config {
     servers: Vec<Ipv4Addr>,
     auth: LiveAuth,
     startup: Option<startup::Startup>,
+    pub(crate) connection_preference: ConnectionPreference,
     privacy: Option<(Arc<power::PrivacyGate>, u64)>,
     opening_stop: Option<Arc<AtomicBool>>,
     share_scope: Option<shared_live::Scope>,
@@ -282,6 +292,14 @@ impl Config {
         &self, cloud: &Cloud, home: &Home, device: &Device, panel: &crate::models::DevicePanel,
     ) -> bool {
         !self.uses_legacy() || legacy::eligible(cloud, home, device, panel)
+    }
+
+    pub(crate) fn select_connection(&mut self, preference: ConnectionPreference) -> Result<()> {
+        if preference != ConnectionPreference::Auto && self.protocol != Protocol::Cs2 {
+            return Err(err("videoTransportUnavailable", "此摄像机不支持手动切换连接方式。"));
+        }
+        self.connection_preference = preference;
+        Ok(())
     }
 
     pub(crate) fn share_live(&mut self, cloud: Arc<Cloud>, home: &str, device: &Device) {
@@ -669,6 +687,7 @@ async fn negotiate_offer(
             sign: Zeroizing::new(sign.to_owned()),
         }),
         startup: None,
+        connection_preference: ConnectionPreference::Auto,
         privacy: None,
         opening_stop: None,
         share_scope: None,
@@ -2570,6 +2589,7 @@ mod tests {
                 sign: Zeroizing::new(String::new()),
             }),
             startup: None,
+            connection_preference: ConnectionPreference::Auto,
             privacy: None,
             opening_stop: None,
             share_scope: None,
