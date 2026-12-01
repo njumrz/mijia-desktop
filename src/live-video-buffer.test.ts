@@ -24,6 +24,18 @@ describe('live camera playout',()=>{
   expect(livePlaybackDecision(ranges([0,5.7]),5,false,'recovery',200)).toMatchObject({hold:false});
   expect(livePlaybackDecision(ranges([0,5]),5,false,'recovery',6000)).toEqual({hold:true});
  });
+ it('plays the remaining frames in the current range before holding',()=>{
+  const video=ranges([0,5.08],[6,7.5]);
+  expect(livePlaybackDecision(video,5,false,'playing',0)).toEqual({hold:false,seek:undefined,rate:1});
+  expect(livePlaybackDecision(ranges([0,5.01]),5,false,'playing',0)).toEqual({hold:true});
+  expect(livePlaybackDecision(ranges([0,5],[6,6.08]),5,false,'playing',0)).toEqual({hold:true});
+ });
+ it('can play a short usable range once startup or recovery times out',()=>{
+  expect(livePlaybackDecision(ranges([0,.05]),0,false,'startup',4499)).toEqual({hold:true});
+  expect(livePlaybackDecision(ranges([0,.05]),0,false,'startup',4500)).toMatchObject({hold:false});
+  expect(livePlaybackDecision(ranges([0,5],[6,6.05]),5,false,'recovery',899)).toEqual({hold:true});
+  expect(livePlaybackDecision(ranges([0,5],[6,6.05]),5,false,'recovery',900)).toMatchObject({hold:false,seek:6});
+ });
  it('catches up gradually and bounds delays after large bursts',()=>{
   expect(livePlaybackDecision(ranges([0,6]),0,false,'playing',0)).toMatchObject({hold:false,seek:undefined,rate:1.06});
   expect(livePlaybackDecision(ranges([0,10]),0,false,'playing',0)).toMatchObject({hold:false,seek:6});
