@@ -5,6 +5,7 @@ const RECOVERY_BUFFER = 0.6;
 const MAX_RECOVERY_MS = 900;
 const MIN_PLAYABLE = 0.15;
 const TIME_TOLERANCE = 0.03;
+const MIN_BUFFER_TAIL = 0.015;
 
 type PlaybackPhase = 'startup' | 'playing' | 'recovery';
 
@@ -27,10 +28,14 @@ export function livePlaybackDecision(
   if(edge-start>=minimum)return {hold:false,seek:Math.max(start,edge-target),rate:1};
  }
 
+ const waitExpired=phase==='startup'&&waitMs>=MAX_STARTUP_MS||phase==='recovery'&&waitMs>=MAX_RECOVERY_MS;
  for(let i=0;i<buffered.length;i++){
   const start=buffered.start(i), end=buffered.end(i);
   const ahead=end-Math.max(start,time);
-  if(ahead<minimum)continue;
+  // Drain a contiguous tail while playing and allow a short range to start after a bounded wait.
+  const draining=phase==='playing'&&start<=time+TIME_TOLERANCE;
+  const required=!interactive&&(draining||waitExpired)?MIN_BUFFER_TAIL:minimum;
+  if(ahead<required)continue;
   const seek=start>time+TIME_TOLERANCE?start:undefined;
   if(!interactive){
    if(phase==='startup'&&ahead<MONITOR_BUFFER&&waitMs<MAX_STARTUP_MS)return {hold:true};
