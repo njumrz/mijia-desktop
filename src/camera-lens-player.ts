@@ -38,6 +38,7 @@ export class CameraLensPlayer {
  private timeout?:ReturnType<typeof setTimeout>;
  private presentationHidden=false;
  private statusVisible=true;
+ private interactive=false;
  private disposed=false;
  private hasFrame=false;
  private warned=false;
@@ -73,6 +74,10 @@ export class CameraLensPlayer {
   if(!hidden&&this.player&&this.request===undefined)this.watchFrame(this.epoch);
   if(!hidden)this.resumeAfterMove();
   this.armMissing(this.epoch);
+ }
+ setLiveInteractive(interactive:boolean):void{
+  this.interactive=interactive;
+  this.player?.setLiveInteractive(interactive);
  }
 
  setStatusVisible(visible:boolean):void{
@@ -161,7 +166,7 @@ export class CameraLensPlayer {
     if(waiting)this.hasFrame=false;
     this.show(waiting?'decoder-wait':'waiting-frame',waiting?DECODER_WAITING:'等待画面…');
     this.armMissing(epoch);
-   },this.preview,this.recovery.preference,undefined,this.playback);
+   },this.preview,this.recovery.preference,undefined,this.playback,this.interactive);
    if(epoch!==this.epoch||this.disposed){player.destroy();return;}
    this.player=player;player.setPresentationHidden(this.presentationHidden);
    this.watchFrame(epoch);
