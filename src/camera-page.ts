@@ -465,6 +465,9 @@ export class CameraPlayer{
  }
  private updateButtons():void{
   const active=!!this.session&&this.busy&&!this.stopping,power=this.powerValue();
+  const interactive=this.liveInteractive();
+  this.player?.setLiveInteractive(interactive);
+  this.secondary?.setLiveInteractive(interactive);
   const powerAllowed=!!this.data.power||!!this.powerSnapshot?.writable,powerDisabled=!this.online||!powerAllowed||power===undefined;
   this.powerButton.disabled=powerDisabled;this.powerButton.setAttribute('aria-label',power===false?'唤醒摄像机':'休眠摄像机');this.powerButton.setAttribute('aria-description',this.powerButton.getAttribute('aria-label')!);this.powerButton.setAttribute('aria-pressed',String(power===true));this.powerButton.setAttribute('aria-busy',String(this.powerChanging));
   this.wake.hidden=power!==false;this.wake.disabled=powerDisabled;
@@ -485,6 +488,7 @@ export class CameraPlayer{
   this.updateQualityLabels();
   this.emitAudioState();
  }
+ private liveInteractive():boolean{return this.listening||this.soundPending||this.talking||this.talkPending;}
  private updateStatusVisibility():void{
   const wallStatus=this.monitorPresentation&&this.monitorDeviceUnavailable;
   this.overlay.hidden=wallStatus||this.stage.dataset.videoState==='playing'||this.handoffFrame?.parentElement===this.viewport;
@@ -621,7 +625,7 @@ export class CameraPlayer{
     else if(!this.clip&&!this.monitorHidden)this.frames.data();
    }
    this.updateMediaButtons(!!this.session&&this.busy&&!this.stopping);
-  });
+  },false,this.liveInteractive());
   if(epoch!==this.epoch||media!==this.mediaEpoch){player.destroy();return;}
   this.player=player;this.watchFrames(epoch);
  }
@@ -742,7 +746,8 @@ export class CameraPlayer{
    this.clearHandoffFrame(0);
    this.stage.dataset.decodedFrames=String(metadata.presentedFrames);
    let readyChanged=false;
-   if(!this.switchingMedia&&!this.replayResult&&(this.browserView==='live'||this.browserView==='care'||!!this.clip||!!this.cloudEvent)){
+   const waitingToPlay=this.stage.dataset.videoMode==='live'&&view.paused;
+   if(!waitingToPlay&&!this.switchingMedia&&!this.replayResult&&(this.browserView==='live'||this.browserView==='care'||!!this.clip||!!this.cloudEvent)){
     if(this.modeTimer)clearTimeout(this.modeTimer);this.modeTimer=undefined;
     readyChanged=this.stage.dataset.videoState!=='playing';
    if(readyChanged){
@@ -985,7 +990,7 @@ export class CameraPlayer{
    if(epoch!==this.epoch||session!==this.session||!sameContext(context,this.context)||reply?.state!=='confirmed')
     throw{kind:'staleContext',message:'视频会话已改变。'};
    this.qualityReadings.confirm(quality);this.quality=quality;
-   this.setState('waiting-frame','正在切换画质…');void mediaView(this.video).play().catch(()=>{});
+   this.setState('waiting-frame','正在切换画质…');void (this.player?.play()??mediaView(this.video).play()).catch(()=>{});
    return{outcome:'confirmed' as const,actual:quality,message:''};
   }catch(error){
    if(epoch===this.epoch&&session===this.session){

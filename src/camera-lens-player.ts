@@ -29,6 +29,7 @@ export class CameraLensPlayer {
  private timeout?:ReturnType<typeof setTimeout>;
  private presentationHidden=false;
  private statusVisible=true;
+ private interactive=false;
  private disposed=false;
  private hasFrame=false;
  private warned=false;
@@ -58,6 +59,10 @@ export class CameraLensPlayer {
   if(this.presentationHidden===hidden)return;
   this.presentationHidden=hidden;
   if(hidden||this.player)this.armMissing(this.epoch);
+ }
+ setLiveInteractive(interactive:boolean):void{
+  this.interactive=interactive;
+  this.player?.setLiveInteractive(interactive);
  }
 
  setStatusVisible(visible:boolean):void{
@@ -138,7 +143,7 @@ export class CameraLensPlayer {
     if(waiting)this.hasFrame=false;
     this.show(waiting?'decoder-wait':'waiting-frame',waiting?DECODER_WAITING:'等待画面…');
     this.armMissing(epoch);
-   },this.preview);
+   },this.preview,this.interactive);
    if(epoch!==this.epoch||this.disposed){player.destroy();return;}
    this.player=player;
    this.watchFrame(epoch);this.armMissing(epoch);
@@ -150,7 +155,9 @@ export class CameraLensPlayer {
   if(epoch!==this.epoch||this.disposed)return;
   this.request=requestMediaFrame(this.video,()=>{
    if(epoch!==this.epoch||this.disposed)return;
-   this.request=undefined;this.hasFrame=true;this.warned=false;
+   this.request=undefined;
+   if(!this.hasFrame&&mediaView(this.video).paused){this.watchFrame(epoch);return;}
+   this.hasFrame=true;this.warned=false;
    this.lastRecordingPoint=this.clock.at(mediaView(this.video).currentTime);
    this.stats={count:this.stats.count+1,width:mediaView(this.video).videoWidth,height:mediaView(this.video).videoHeight};
    this.viewport.dataset.decodedFrames=String(this.stats.count);
