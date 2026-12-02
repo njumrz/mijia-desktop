@@ -322,6 +322,7 @@ pub(crate) async fn camera_card_preview_open(
                 target.generation,
                 target.did.clone(),
                 Some(quality.clone()),
+                crate::camera::ConnectionPreference::Auto,
             )
             .await?;
         preview
