@@ -29,7 +29,7 @@ use crate::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chacha20::cipher::{KeyIvInit, StreamCipher};
 use ring::{agreement, rand::SystemRandom};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     net::Ipv4Addr,
@@ -59,6 +59,15 @@ pub fn category_supported(device: &Device) -> bool {
 fn err(kind: &str, message: &str) -> AppError {
     AppError::new(kind, message, true)
 }
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConnectionPreference {
+    #[default]
+    Auto,
+    Direct,
+    Relay,
+}
+
 pub struct Config {
     model: String,
     firmware: Option<String>,
@@ -70,6 +79,7 @@ pub struct Config {
     public: String,
     sign: Zeroizing<String>,
     startup: Option<startup::Startup>,
+    pub(crate) connection_preference: ConnectionPreference,
 }
 fn battery_wake_method(model: &str) -> Option<&'static str> {
     if model == "madv.cateye.mi3iot" {
@@ -244,6 +254,7 @@ pub(crate) async fn negotiate_with_host(
         public,
         sign: Zeroizing::new(sign.to_owned()),
         startup: None,
+        connection_preference: ConnectionPreference::Auto,
     })
 }
 fn authenticate(
@@ -305,6 +316,8 @@ pub struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub receive_bytes_per_second: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub lens_id: Option<u8>,
     pub media_generation: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -331,6 +344,7 @@ impl Event {
         Self {
             live_quality: None,
             receive_bytes_per_second: None,
+            route: None,
             lens_id: None,
             media_generation: 0,
             keyframe: None,
@@ -662,58 +676,34 @@ impl Sessions {
         let origin = claim.as_ref().map(|claim| claim.cloud.clone());
         std::thread::spawn(move || {
             let result = (|| -> Result<()> {
-                let remote = || -> Result<transport::Connection> {
-                    let uid = config.uid.as_deref().map(|s| s.as_str()).ok_or_else(|| {
-                        err("videoTransportUnavailable", "云端未提供远程视频标识。")
-                    })?;
-                    let peer = relay_list::connect(uid, &config.servers, &worker_stop)
-                        .or_else(|error| relay::connect(uid, &worker_stop).map_err(|_| error))?;
-                    transport::Connection::from_relay(peer)
-                };
-                let local = || -> Result<transport::Connection> {
-                    transport::Connection::connect(
-                        config.host.ok_or_else(|| {
-                            err("videoTransportUnavailable", "云端未提供局域网地址。")
-                        })?,
+                let (mut connection, route) = connect::authenticated(
+                    || connect::preferred(
+                        &config,
                         &worker_stop,
-                    )
-                };
-                let (mut connection, route) = if let Some(startup) = config.startup.as_ref() {
-                    let (connection, route) = connect::authenticated(
-                        || connect::race(&config, &worker_stop, startup.hint()),
-                        || connect::race_remote(&config, &worker_stop),
-                        |connection, route| {
+                        config.startup.as_ref().and_then(startup::Startup::hint),
+                    ),
+                    || connect::preferred_remote(&config, &worker_stop),
+                    |connection, route| {
+                        if let Some(startup) = config.startup.as_ref() {
                             startup.mark(|t, ms| {
                                 t.connected_ms = Some(ms);
-                                t.route = Some(match route {
-                                    startup::Route::Local => "local",
-                                    startup::Route::Relay => "relay",
-                                    startup::Route::Punch => "punch",
-                                });
+                                t.route = Some(route.label());
                             });
-                            authenticate(connection, &config, &worker_stop)
-                        },
-                        config.uid.is_some(),
-                        &worker_stop,
-                    )?;
-                    (connection, Some(route))
-                } else {
-                    let mut connection = if config.servers.is_empty() {
-                        local().or_else(|_| remote())?
-                    } else {
-                        remote().or_else(|error| local().map_err(|_| error))?
-                    };
-                    authenticate(&mut connection, &config, &worker_stop)?;
-                    (connection, None)
-                };
+                        }
+                        authenticate(connection, &config, &worker_stop)
+                    },
+                    config.uid.is_some(),
+                    &worker_stop,
+                )?;
                 if let Some(startup) = config.startup.as_mut() {
                     startup.mark(|t, ms| t.authenticated_ms = Some(ms));
-                    if let Some(route) = route {
-                        startup.remember(route);
-                    }
+                    startup.remember(route);
                     startup.permits.clear();
                 }
-                let _ = tx.try_send(Event::state("authenticated"));
+                let _ = tx.try_send(Event {
+                    route: Some(route.label()),
+                    ..Event::state("authenticated")
+                });
                 if let Some(monitor) = &config.startup {
                     config.quality = if monitor.background.load(Ordering::Acquire) {
                         monitor.lowest_quality
@@ -785,6 +775,7 @@ impl Sessions {
                                     / rate_at.elapsed().as_secs_f64())
                                 .round() as u64,
                             );
+                            event.route = Some(route.label());
                             if !suppress_preview { let _ = tx.try_send(event); }
                             rate_at = Instant::now();
                             rate_bytes = received;
@@ -1228,6 +1219,7 @@ mod tests {
             public: String::new(),
             sign: Zeroizing::new(String::new()),
             startup: None,
+            connection_preference: ConnectionPreference::Auto,
         };
         assert!(sessions
             .start_reserved("h".into(), 1, "d".into(), config, first, None)

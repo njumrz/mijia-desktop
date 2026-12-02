@@ -583,6 +583,7 @@ impl AppState {
         generation: u64,
         did: String,
         quality: Option<String>,
+        connection_preference: Option<crate::camera::ConnectionPreference>,
     ) -> Result<String> {
         #[cfg(feature = "desktop")]
         let _detail = {
@@ -591,7 +592,14 @@ impl AppState {
             Box::pin(crate::camera_card_preview::release_camera(&home_id, &did)).await;
             reservation
         };
-        self.start_scoped_camera(home_id, generation, did, quality).await
+        self.start_scoped_camera(
+            home_id,
+            generation,
+            did,
+            quality,
+            connection_preference.unwrap_or_default(),
+        )
+        .await
     }
 
     #[cfg(feature = "desktop")]
@@ -630,6 +638,7 @@ impl AppState {
         generation: u64,
         did: String,
         quality: Option<String>,
+        connection_preference: crate::camera::ConnectionPreference,
     ) -> Result<String> {
         let _lifecycle = self.camera_lifecycle.lock().await;
         let (cloud, device) = self.device(&home_id, generation, &did).await?;
@@ -666,6 +675,7 @@ impl AppState {
             )
             .await?;
         config.select_quality(quality.as_deref().unwrap_or("auto"))?;
+        config.connection_preference = connection_preference;
         // Hold the identity lock through session registration; a family switch
         // or logout cannot leave a just-negotiated stream behind.
         let inner = self.inner.lock().await;

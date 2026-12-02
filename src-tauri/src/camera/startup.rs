@@ -8,6 +8,15 @@ pub(crate) enum Route {
     Relay,
     Punch,
 }
+impl Route {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Relay => "relay",
+            Self::Punch => "punch",
+        }
+    }
+}
 pub(crate) type Hints = Arc<Mutex<BTreeMap<String, Route>>>;
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]

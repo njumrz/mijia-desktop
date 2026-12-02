@@ -219,6 +219,20 @@ const fixture={calls,controller,viewport,video,errors,seeks,get released(){retur
   open.id='fixture-fullscreen';open.textContent='全屏';open.style.cssText='position:absolute;z-index:10;top:0;left:0';
   open.onclick=()=>{void viewport.requestFullscreen();};viewport.append(open);open.scrollIntoView();
  },
+ fullscreenCamera(dual:boolean){
+  const context={homeId:'mock-home',generation:7,did:'fullscreen-camera'};
+  const tile=new Tile({did:context.did,name:'离线模拟镜头',model:'example.camera.mock',online:true,roomId:'',roomName:''},()=>{},()=>{}, {
+   fullscreenInWall:()=>false,open:()=>{},context,command:async()=>{throw Error('Device commands denied');},screenshot:async()=>null,
+  });
+  const stage=tile.takeView();root.append(stage);
+  tile.update({did:context.did,revision:1,state:'live',events:[],features:{
+   qualities:[{id:'sd',label:'流畅'}],listen:true,talk:true,ptz:false,playback:false,
+   lenses:dual?[{id:0,label:'主镜头',ptz:false},{id:1,label:'副镜头',ptz:false}]:undefined,
+  }});
+  const sound=stage.querySelector<HTMLButtonElement>(':is(.camera-live-actions,.camera-tool-actions) > [aria-label="打开声音"]')!;
+  const talk=stage.querySelector<HTMLButtonElement>('[aria-label="开始通话"]')!;
+  return {stage,sound,talk,dispose(){tile.dispose();stage.remove();}};
+ },
  async open(format:'mpegts'|'mp4'='mpegts',replay=false){detachSurface(video);surface=await CompatVideo.open(video,{format,preserveSource:format==='mpegts'&&!replay,replay,size:format==='mp4'?100:0,duration:10,seek:time=>seeks.push(time),error:message=>errors.push(message)});await surface.play();},
  send(pts=0,sourceWidth=640,sourceHeight=360,malformed=false,width=320,height=180){if(!surface)throw Error('No surface');sendFrame(surface,pts,sourceWidth,sourceHeight,malformed,width,height);},
  async secondLens(){

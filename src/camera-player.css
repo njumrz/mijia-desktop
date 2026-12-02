@@ -2,9 +2,11 @@
 .camera-care-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:260px;padding:28px 16px;gap:22px;color:var(--text-secondary,#999);text-align:center}
 .camera-care-empty>.icon{width:90px;height:90px;flex:none}
 .camera-care-empty>p{margin:0;font-size:13px;line-height:20px;font-weight:500}
-/* Keep the name centered on its own, as in the airer's title. The rate sits
-   below it without contributing to the header's layout height. */
-.camera-device-name{position:relative;min-width:0}.camera-device-name>h2{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.camera-receive-rate{position:absolute;top:100%;left:0;right:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:400;line-height:12px;color:var(--text-secondary,#888);font-variant-numeric:tabular-nums}
+.camera-device-name{position:relative;min-width:0}.camera-device-name>h2{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.camera-connection-status{position:absolute;inset:100% auto auto 50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;color:var(--text-secondary,#888);font-size:10px;font-weight:400;line-height:12px;white-space:nowrap}
+.camera-receive-rate{font-variant-numeric:tabular-nums}.camera-receive-route{font-weight:600}
+.camera-connection-status[hidden],:is([data-camera-view=playback],[data-camera-view=care]) .camera-connection-status{display:none}
+:is(.camera-video-viewport,.camera-secondary-viewport):fullscreen>.camera-connection-status{inset:auto auto 52px 8px;transform:none;z-index:4;padding:3px 8px;border-radius:6px;color:#fff;background:transparent;text-shadow:0 1px 3px #000;pointer-events:none}
 .camera-wake[hidden]{display:none}.camera-icon-button[aria-busy=true]{opacity:.45;pointer-events:none}.camera-wake:disabled{opacity:.45}
 .camera-lens-deck{position:relative;background:#000;min-width:0;isolation:isolate}.camera-secondary-viewport{position:relative;min-width:0;background:#000}.camera-secondary-viewport[hidden],.camera-lens-swap[hidden],.camera-tool-actions>button[hidden]{display:none}
 .camera-lens-deck[data-dual=true][data-layout=stack]{display:flex;flex-direction:column;gap:1px}.camera-lens-deck[data-layout=stack]>.camera-video-viewport,.camera-lens-deck[data-layout=stack]>.camera-secondary-viewport{position:relative;width:100%;height:auto;flex:none;inset:auto}
@@ -32,6 +34,11 @@
 [data-video-mode=live] .camera-lens-deck[data-layout]>:is(.camera-video-viewport,.camera-secondary-viewport):fullscreen>.camera-live-actions{display:grid}
 [data-video-mode=playback] .camera-video-viewport:fullscreen>.camera-live-actions,[data-video-mode=cloud] .camera-video-viewport:fullscreen>.camera-live-actions{display:none}
 .camera-live-actions{position:absolute;inset:auto 0 0;z-index:3;display:grid;grid-template-columns:repeat(var(--camera-live-tools,4),minmax(0,1fr));padding:4px 8px;background:linear-gradient(transparent,rgba(0,0,0,.48));color:var(--on-color,white)}
+.camera-fullscreen-audio{display:none;position:absolute;top:50%;right:12px;z-index:4;transform:translateY(-50%);flex-direction:column;gap:4px;padding:4px;border-radius:10px;background:transparent;color:#fff}
+[data-camera-view=live][data-video-mode=live] :is(.camera-video-viewport,.camera-secondary-viewport):fullscreen>.camera-fullscreen-audio{display:flex}
+.camera-fullscreen-audio>button>.icon,.camera-fullscreen-audio .camera-talk-glyph{filter:drop-shadow(0 1px 2px #000c)}
+.camera-fullscreen-audio>button[hidden]{display:none}
+.camera-fullscreen-audio>button:hover:not(:disabled){background:#fff2}
 .camera-icon-button{display:flex;align-items:center;justify-content:center;flex:none;min-width:var(--media-button-size);min-height:var(--media-button-size);background:none;border:0;color:inherit;border-radius:8px;padding:10px;cursor:pointer}
 .camera-icon-button .icon{width:20px;height:20px;flex:none}.camera-icon-button:disabled{opacity:.38;cursor:default}.camera-icon-button:focus-visible{outline:2px solid var(--focus-ring,#13b994);outline-offset:-3px}
 .camera-talk-glyph{display:grid;place-items:center;flex:none;width:20px;height:20px;transform-origin:50% 60%}
@@ -40,7 +47,7 @@
 @media(prefers-reduced-motion:reduce){.camera-icon-button.is-speaking .camera-talk-glyph,.monitor-tile-button.is-speaking .camera-talk-glyph{animation:none;transform:none}}
 .camera-live-actions .camera-icon-button .icon{width:22px;height:22px}.camera-tool-actions .camera-icon-button .icon{width:20px;height:20px}.camera-live-actions .camera-icon-button,.camera-tool-actions .camera-icon-button{padding:6px}
 .camera-icon-button[aria-pressed=true]{color:#12b78b}.camera-live-actions .camera-icon-button[aria-pressed=true]{color:var(--on-color,white)}.camera-live-actions .camera-icon-button[data-recording=true]{color:#ed3741}
-.camera-quality-button{font-size:11px;font-weight:600}.camera-quality-button>span{border:1px solid currentColor;border-radius:3px;padding:0 3px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:is(.camera-quality-button,.camera-connection-button){font-size:11px;font-weight:600}:is(.camera-quality-button,.camera-connection-button)>span{border:1px solid currentColor;border-radius:3px;padding:0 3px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :is(.camera-video-overlay,.camera-secondary-state){position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;background:rgba(0,0,0,.3);color:white}
 .camera-secondary-state{padding:8px;pointer-events:none}
 :is(.camera-video-overlay,.camera-secondary-state,.camera-connect-dots,.camera-state)[hidden]{display:none}
@@ -49,6 +56,12 @@
 .camera-tool-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:center;min-height:90px;padding:10px 8px;color:var(--text-primary,#383d3b)}.camera-tool-actions .camera-icon-button{justify-self:center;position:relative}.camera-tool-actions .camera-icon-button[aria-pressed=true]{color:#13b38b}.camera-tool-actions .camera-icon-button[data-recording=true]{color:#ef534b}.camera-tool-actions .camera-icon-button[data-status-icon=talk],.camera-tool-actions .camera-icon-button[data-status-icon=light],.camera-tool-actions .camera-icon-button[data-sound-icon=outside-sound]{color:#2bb8c1}.camera-tool-actions .camera-icon-button[data-status-icon=alarm]{color:#ff4346}
 .camera-page-footer{margin:0 14px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.camera-playback-entry{display:flex;align-items:center;justify-content:flex-start;gap:12px;width:100%;background:var(--surface-card,white);border:0;border-radius:14px;min-height:64px;padding:16px 20px;font-size:16px;color:var(--text-primary,#333);text-align:left;cursor:pointer}.camera-playback-entry .icon{width:20px;height:20px;flex:none}.camera-playback-entry .camera-entry-arrow{display:none}
 .camera-inline-message{margin:0 14px;color:var(--text-secondary,#666);font-size:12px;line-height:20px;overflow-wrap:anywhere}.camera-inline-message:empty{display:none}
+.camera-quality-modal[data-camera-options=connection]{background:transparent}
+.camera-quality-modal[data-camera-options=connection] .camera-quality-dialog{background:color-mix(in srgb,var(--surface-raised,#fff) 58%,transparent);backdrop-filter:blur(16px);box-shadow:0 4px 20px #0003}
+.camera-quality-modal[data-camera-options=connection] .camera-quality-options button{background:transparent;color:inherit}
+.camera-quality-modal[data-camera-options=connection] .camera-quality-options button[aria-checked=true]{background:color-mix(in srgb,var(--surface-selected,#e9f8fa) 44%,transparent);color:var(--text-primary,#111)}
+.camera-quality-modal.camera-quality-fullscreen[data-camera-options=connection] .camera-quality-dialog{background:#15151566;color:#fff;text-shadow:0 1px 3px #000}
+.camera-quality-modal.camera-quality-fullscreen[data-camera-options=connection] .camera-quality-options button[aria-checked=true]{background:#fff2;color:#fff}
 .camera-ptz-panel{background:var(--surface-card,white);display:flex;align-items:center;flex-direction:column;min-height:240px;padding:20px 14px;margin-top:-14px;border-radius:0 0 24px 24px}.camera-ptz-panel[hidden]{display:none}.camera-ptz-pad{position:relative;width:180px;height:180px;max-width:100%;flex:none;margin:10px 0}.camera-ptz-pad>.icon{width:100%;height:100%}.camera-ptz-direction{position:absolute;width:28%;height:28%;background:transparent;border:0;border-radius:50%;padding:0;min-width:0;min-height:0}.camera-ptz-direction[data-direction=up]{top:3.222222%;left:36%}.camera-ptz-direction[data-direction=left]{top:36%;left:3.222222%}.camera-ptz-direction[data-direction=right]{top:36%;right:3.222222%}.camera-ptz-direction[data-direction=down]{bottom:3.222222%;left:36%}.camera-ptz-direction:is(:hover,:active):not(:disabled){background:#29b8c333}
 .camera-playback-browser{background:var(--surface-card,white);display:flex;flex-direction:column;min-height:340px;padding-bottom:20px}.camera-playback-browser[hidden],.camera-care-browser[hidden]{display:none}
 .camera-day-picker{display:flex;align-items:center;justify-content:space-between;padding:14px 10px;min-height:64px}.camera-day-title{border:0;background:transparent;font-size:16px;font-weight:600;min-height:44px}.camera-day-arrow{display:grid;place-items:center;border:0;background:transparent;width:44px;height:44px;border-radius:50%;color:var(--text-muted,#aaa);padding:0}.camera-day-arrow .icon{width:22px;height:22px}.camera-day-arrow:first-child .icon{transform:rotate(180deg)}.camera-day-arrow:disabled{opacity:.4}
@@ -76,6 +89,7 @@
 .camera-video-viewport{overflow:hidden}
 .camera-channel-tabs{display:flex;justify-content:center;gap:12px;padding:12px 18px 0}.camera-channel-tabs button{min-height:36px;border:0;border-radius:20px;padding:0 20px;background:var(--surface-subtle,#f4f4f4);color:var(--text-secondary,#777);font:inherit;font-size:13px}.camera-channel-tabs button[aria-pressed=true]{color:var(--on-color,#fff);background:#28b9c2}
 :is(.camera-video-viewport,.camera-secondary-viewport):is(:hover,:focus-within) :is(.camera-live-actions,.camera-playback-timeline){opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0)}
+.camera-live-actions.camera-toolbar-focus{visibility:visible;transition:none}
 @media(hover:none){.camera-live-actions,.camera-playback-timeline{opacity:1;visibility:visible;pointer-events:auto;transform:none}}
 @media(prefers-reduced-motion:reduce){.camera-live-actions,.camera-playback-timeline{transition:none}}
 
