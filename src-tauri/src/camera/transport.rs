@@ -17,8 +17,6 @@ struct Channel {
     early: BTreeMap<u16, Vec<u8>>,
     early_bytes: usize,
     bytes: Vec<u8>,
-    gap_since: Option<Instant>,
-    longest_gap: Duration,
 }
 impl Channel {
     fn push(
@@ -43,9 +41,6 @@ impl Channel {
                     }
                     self.early_bytes += data.len();
                     self.early.insert(sequence, data.to_vec());
-                    if channel == 2 && self.gap_since.is_none() {
-                        self.gap_since = Some(Instant::now());
-                    }
                 }
                 return Ok(());
             }
@@ -57,13 +52,6 @@ impl Channel {
                 self.early_bytes = self.early_bytes.saturating_sub(next.len());
                 self.bytes.extend(next);
                 self.sequence = self.sequence.wrapping_add(1);
-            }
-            if let Some(since) = self.gap_since.take() {
-                let now = Instant::now();
-                self.longest_gap = self.longest_gap.max(now.duration_since(since));
-                if !self.early.is_empty() {
-                    self.gap_since = Some(now);
-                }
             }
         }
         let limit = if channel == 1 {
@@ -281,15 +269,6 @@ impl Connection {
     pub fn received_bytes(&self) -> u64 {
         self.received_bytes
     }
-    pub fn media_fragment_wait(&mut self) -> Option<(u64, usize)> {
-        if !matches!(self.socket, Socket::Udp(..)) {
-            return None;
-        }
-        let media = &mut self.channels[2];
-        let active = media.gap_since.map(|since| since.elapsed()).unwrap_or_default();
-        let longest = std::mem::take(&mut media.longest_gap).max(active);
-        Some((longest.as_millis() as u64, media.early.len()))
-    }
     pub fn set_talk_active(&self, active: bool) -> Result<()> {
         // A serialized 20ms microphone sender must not wait behind the normal
         // 200ms receive timeout when video packets temporarily stop arriving.
@@ -431,27 +410,6 @@ impl Drop for Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn udp_fragment_wait_covers_missing_sequence_until_reassembly_resumes() {
-        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let peer = socket.local_addr().unwrap();
-        let mut connection = Connection::from_relay((socket, peer)).unwrap();
-        let media = &mut connection.channels[2];
-        media.push(Some(1), &[7], &mut connection.output, 2).unwrap();
-        assert!(connection.output.is_empty());
-        assert!(media.gap_since.is_some());
-        media.gap_since = Some(Instant::now() - Duration::from_millis(800));
-        let (wait, pending) = connection.media_fragment_wait().unwrap();
-        assert!(wait >= 800);
-        assert_eq!(pending, 1);
-        connection.channels[2].push(Some(0), &[0, 0, 0, 1], &mut connection.output, 2).unwrap();
-        assert_eq!(connection.output.pop_front(), Some((2, vec![7])));
-        let (wait, pending) = connection.media_fragment_wait().unwrap();
-        assert!(wait >= 800);
-        assert_eq!(pending, 0);
-        assert_eq!(connection.media_fragment_wait(), Some((0, 0)));
-    }
-
     #[test]
     fn burst_of_complete_messages_is_consumed_without_queue_overflow() {
         let mut channel = Channel::default();

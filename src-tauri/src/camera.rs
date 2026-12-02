@@ -318,10 +318,6 @@ pub struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub route: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub media_fragment_wait_ms: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pending_media_fragments: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub lens_id: Option<u8>,
     pub media_generation: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -349,8 +345,6 @@ impl Event {
             live_quality: None,
             receive_bytes_per_second: None,
             route: None,
-            media_fragment_wait_ms: None,
-            pending_media_fragments: None,
             lens_id: None,
             media_generation: 0,
             keyframe: None,
@@ -782,10 +776,6 @@ impl Sessions {
                                 .round() as u64,
                             );
                             event.route = Some(route.label());
-                            if let Some((wait_ms, pending)) = connection.media_fragment_wait() {
-                                event.media_fragment_wait_ms = Some(wait_ms);
-                                event.pending_media_fragments = Some(pending);
-                            }
                             if !suppress_preview { let _ = tx.try_send(event); }
                             rate_at = Instant::now();
                             rate_bytes = received;
