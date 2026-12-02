@@ -122,7 +122,7 @@ export class CameraPlayer{
  private auxiliaryOps=new PropertyOperations((key,value)=>this.auxiliaryRequest(key as 'alarm'|'light',value===true,false),(key,value)=>this.auxiliaryRequest(key as 'alarm'|'light',value===true,true),()=>this.updateAuxiliary());
  private get powerChanging(){return this.powerOps.pendingCount>0;}
  private qualityOps=new PropertyOperations((_key,value)=>this.submitQuality(String(value)),async()=>({outcome:'pending',message:'画质切换待确认'}),()=>{this.renderQuality();this.updateButtons();});
- private frameRequest?:number;private busy=false;private online=false;private stopping?:Promise<void>;private starting?:Promise<string>;private autoAttempted=false;private operation=false;private listening=false;private soundPending=false;private soundEpoch=0;private soundTask?:Promise<void>;private talking=false;private recording=false;private audio=new CameraAudio();private quality='auto';private mounted=false;
+ private frameRequest?:number;private busy=false;private online=false;private stopping?:Promise<void>;private starting?:Promise<string>;private autoAttempted=false;private operation=false;private listening=false;private soundPending=false;private soundEpoch=0;private soundTask?:{enabled:boolean;promise:Promise<void>};private talking=false;private recording=false;private audio=new CameraAudio();private quality='auto';private mounted=false;
  constructor(private back:()=>void,private source:CameraSource,private failed:()=>void=()=>{}){
   this.viewport.tabIndex=0;this.viewport.setAttribute('aria-label','摄像机视频及播放工具');
   this.updateReceiveRoute();
@@ -470,7 +470,7 @@ export class CameraPlayer{
  private showRecordingNotice(message:string,_file?:SavedCameraMedia):void{this.setMessage(message);}
  async leaveDetail():Promise<void>{
   ++this.talkEpoch;this.audio.stopMicrophone();if(this.talking||this.talkPending)await this.endTalk();
-  await this.soundTask;
+  await this.soundTask?.promise;
   if(this.listening)await this.toggleSound();
   const deadline=performance.now()+30000;while(this.operation&&!this.cloudEvent&&performance.now()<deadline)await new Promise(r=>setTimeout(r,25));
   if(this.clip||this.cloudEvent||this.browserView!=='live')await this.returnLive();
@@ -841,7 +841,7 @@ export class CameraPlayer{
    if(event.state==='talk-stopped'){
     const revision=event.talkRevision;
     if(revision!==undefined)this.lastTalkStop=Math.max(this.lastTalkStop,revision);
-    if(this.talking&&!this.talkPending&&revision===this.talkRevision){
+    if((this.talking||this.talkPending&&this.talkRevision!==undefined)&&revision===this.talkRevision){
      this.talkRequested=false;
      void this.endTalk();
      this.setMessage('摄像头已结束通话，请重新开启。');
@@ -953,9 +953,23 @@ export class CameraPlayer{
   const awake=desired??!value;if(awake===value)return;this.powerOps.write('power',awake,this.powerSnapshot?.awake??value);
  }
 
- toggleSound():Promise<void>{if(this.soundTask)return this.soundTask;if(this.soundButton.disabled)return Promise.resolve();const task=this.changeSound();this.soundTask=task;void task.finally(()=>{if(this.soundTask===task)this.soundTask=undefined;});return task;}
- private async changeSound():Promise<void>{
-  const enabled=!this.listening;if(this.cloudEvent){if(mediaView(this.video).playbackRate!==1)return;mediaView(this.video).muted=!enabled;this.listening=enabled;this.renderSoundIcons();return;}
+ toggleSound():Promise<void>{
+  if(this.soundTask)return this.soundTask.promise;
+  if(this.soundButton.disabled)return Promise.resolve();
+  return this.setSound(!this.listening);
+ }
+ private setSound(enabled:boolean,clearMessage=true):Promise<void>{
+  const pending=this.soundTask;
+  if(pending?.enabled===enabled)return pending.promise;
+  if(!pending&&this.listening===enabled)return Promise.resolve();
+  const task={enabled,promise:this.changeSound(enabled,clearMessage,enabled?pending?.promise:undefined)};
+  this.soundTask=task;
+  const clear=()=>{if(this.soundTask===task)this.soundTask=undefined;};
+  void task.promise.then(clear,clear);
+  return task.promise;
+ }
+ private async changeSound(enabled:boolean,clearMessage:boolean,previousMute?:Promise<void>):Promise<void>{
+  if(this.cloudEvent){if(mediaView(this.video).playbackRate!==1)return;mediaView(this.video).muted=!enabled;this.listening=enabled;this.renderSoundIcons();return;}
 
   const epoch=++this.soundEpoch,session=this.session,context=this.context,current=()=>epoch===this.soundEpoch&&session===this.session&&sameContext(context,this.context);
   let requested=false;
@@ -967,8 +981,13 @@ export class CameraPlayer{
    if(!enabled){this.listening=false;this.renderSoundIcons();}
    // Audio and the acknowledgement arrive independently. Consume packets while
    // opening and confirm the UI only after the local output has accepted a frame.
-   requested=true;
-   const [,result]=await Promise.all([output,this.command({kind:'listen',enabled},true,true,()=>current()&&this.soundPending)]);
+   const submit=async()=>{
+    if(previousMute)await previousMute;
+    if(!current())return;
+    requested=true;
+    return this.command({kind:'listen',enabled},true,clearMessage,()=>current()&&this.soundPending);
+   };
+   const [,result]=await Promise.all([output,submit()]);
    if(!current())return;
    if(!result||result.state!==(enabled?'listening':'muted'))throw Error('声音切换未完成。');
    if(enabled){
@@ -984,6 +1003,7 @@ export class CameraPlayer{
   const context={...this.context},session=this.session,attempt=++this.talkEpoch,current=()=>attempt===this.talkEpoch&&sameContext(context,this.context)&&session===this.session;
   this.talkPending=true;this.operation=true;this.setMessage('正在申请麦克风权限并准备音频…');this.updateButtons();
   try{
+   const sound=this.setSound(true,false).then(async()=>{if(current()&&!this.listening)await this.endTalk();});
    await this.audio.startMicrophone(this.features.talkFormat.sampleRate,packet=>current()&&this.talking?this.source.cameraMicrophone(context,session,packet):Promise.resolve(),message=>{if(current()){this.setMessage(message);void this.endTalk();}},this.features.talkFormat.codec,()=>{if(current())this.updateTalkActivity();});
    if(!current())return;if(!this.audio.microphoneActive)throw Error('麦克风未能启动，请检查录音设备和权限。');
    this.setMessage('正在等待摄像头确认通话…');this.talkRequested=true;const reply=await this.command({kind:'talk',enabled:true},true,false,current);
@@ -994,6 +1014,9 @@ export class CameraPlayer{
     throw Error('摄像头已结束通话，请重新开启。');
    }
    this.talkRevision=reply.talkRevision;
+   await sound;
+   if(!current())return;
+   if(!this.listening){await this.endTalk();return;}
    this.talking=true;this.setMessage('通话中');
   }catch(error){if(current()){this.setMessage(normalizeError(error).message);await this.endTalk();}}
   finally{if(current()){this.talkPending=false;this.operation=false;this.updateButtons();}}
@@ -1006,8 +1029,10 @@ export class CameraPlayer{
   this.talkRevision=undefined;
   this.audio.stopMicrophone();this.talking=false;
   if(/^(通话中|正在申请麦克风|正在等待摄像头确认通话)/.test(this.diagnostic))this.setMessage('');
+  const stopped=requested?this.command({kind:'talk',enabled:false},false,false,()=>attempt===this.talkEpoch):undefined;
+  const muted=this.setSound(false,false);
   this.updateButtons();
-  if(requested)await this.command({kind:'talk',enabled:false},false,false,()=>attempt===this.talkEpoch);
+  await Promise.all([stopped,muted]);
  }
  private async snapshot(lensId?:number):Promise<void>{
   const video=lensId===undefined?undefined:this.videoForLens(lensId);

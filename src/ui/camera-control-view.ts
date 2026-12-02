@@ -52,7 +52,7 @@ export function renderMonitorQuality(menu:HTMLElement,qualities:CameraFeatures['
 }
 export function renderCameraQualityDialog(host:HTMLElement,qualities:CameraFeatures['qualities'],selected:string,select:(id:string)=>void,sizes:CameraQualitySizes={}):void {
  const focused=focusedCameraQuality(host),options=cameraQualityOptions(qualities,sizes);
- renderCameraChoices(host,'视频画质选择',qualityButtons(options,selected,select,true));
+ renderCameraChoices(host,'quality','视频画质选择',qualityButtons(options,selected,select,true));
  restoreCameraQualityFocus(host,options,focused);
 }
 export const cameraConnectionLabels:Record<CameraConnectionPreference,string>={auto:'自动',direct:'直连',relay:'中继'};
@@ -64,9 +64,10 @@ export function renderCameraConnectionDialog(host:HTMLElement,selected:CameraCon
   choice.setAttribute('aria-checked',String(id===selected));
   return choice;
  });
- renderCameraChoices(host,'连接方式',options);
+ renderCameraChoices(host,'connection','连接方式',options);
 }
-function renderCameraChoices(host:HTMLElement,label:string,choices:HTMLButtonElement[]):void {
+function renderCameraChoices(host:HTMLElement,kind:'quality'|'connection',label:string,choices:HTMLButtonElement[]):void {
+ host.dataset.cameraOptions=kind;
  const group=element('div','camera-quality-options',...choices);
  group.setAttribute('role','radiogroup');
  const dialog=element('div','camera-quality-dialog',element('h3','',label),group);
