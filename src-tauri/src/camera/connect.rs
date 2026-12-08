@@ -164,7 +164,12 @@ pub(super) fn cs2(
     // An invalid identifier is not a license to skip peer matching.
     let expected = uid.map(relay::uid).transpose().map_err(|_| invalid_negotiation())?;
     let has_remote = expected.is_some();
-    let target = transport::LocalTarget::resolve(config.host);
+    let preference = config.connection_preference;
+    let target = if preference == ConnectionPreference::Relay {
+        Err(LanStatus::NoRoute)
+    } else {
+        transport::LocalTarget::resolve(config.host)
+    };
     authenticated(
         target,
         |target| {
@@ -173,14 +178,13 @@ pub(super) fn cs2(
         },
         || {
             let uid = uid.ok_or_else(|| err("videoTransportUnavailable", "没有可用的视频连接路径。"))?;
-            let result = if let Some(startup) = config.startup.as_ref() {
+            let punch = || relay::connect(uid, &config.servers, stop);
+            let relay = || relay_list::connect(uid, &config.servers, stop);
+            let result = if let (ConnectionPreference::Auto, Some(startup)) = (preference, &config.startup) {
                 race_remote(uid, &config.servers, startup.hint(), stop)
             } else {
-                remote_ordered(
-                    || relay_list::connect(uid, &config.servers, stop),
-                    || relay::connect(uid, stop),
-                    stop,
-                ).and_then(|(peer, route)| Ok((Connection::from_relay(peer)?, route)))
+                select_remote(preference, punch, relay, stop)
+                    .and_then(|(peer, route)| Ok((Connection::from_relay(peer)?, route)))
             };
             result.map(|(connection, route)| (connection.into(), route))
         },
@@ -207,17 +211,20 @@ pub(super) fn cs2(
     )
 }
 
-// Keep the existing detail/card order. A failed relay may fall through to
-// peer-to-peer transport, never to a second video-start command.
-fn remote_ordered<T>(
-    relay: impl FnOnce() -> Result<T>,
+// Prefer direct P2P for detail and card sessions. Fall back only before authentication.
+fn select_remote<T>(
+    preference: ConnectionPreference,
     punch: impl FnOnce() -> Result<T>,
+    relay: impl FnOnce() -> Result<T>,
     stop: &AtomicBool,
 ) -> Result<(T, Route)> {
-    match relay() {
-        Ok(peer) => Ok((peer, Route::Relay)),
+    if stop.load(Ordering::Acquire) { return Err(AppError::stale()); }
+    if preference == ConnectionPreference::Relay { return relay().map(|peer| (peer, Route::Relay)); }
+    match punch() {
+        Ok(peer) => Ok((peer, Route::Punch)),
         Err(_) if stop.load(Ordering::Acquire) => Err(AppError::stale()),
-        Err(error) => punch().map(|peer| (peer, Route::Punch)).map_err(|_| error),
+        Err(_) if preference == ConnectionPreference::Auto => relay().map(|peer| (peer, Route::Relay)),
+        Err(error) => Err(error),
     }
 }
 
@@ -250,7 +257,7 @@ fn race_remote(
         }
         let peer = match route {
             Route::Relay => relay_list::connect(uid, servers, cancel),
-            Route::Punch => relay::connect(uid, cancel),
+            Route::Punch => relay::connect(uid, servers, cancel),
             Route::Local => unreachable!("local transport already resolved"),
         }?;
         Connection::from_relay(peer)
@@ -315,9 +322,6 @@ fn race_candidates<T: Send>(
     stop: &AtomicBool,
     connect: impl Fn(Route, &AtomicBool) -> Result<T> + Sync,
 ) -> Result<(T, Route)> {
-    if routes.is_empty() {
-        return Err(err("videoTransportUnavailable", "没有可用的视频连接路径。"));
-    }
     let cancels = routes
         .iter()
         .map(|_| AtomicBool::new(false))
@@ -363,6 +367,50 @@ fn race_candidates<T: Send>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_direct_never_falls_back_to_relay() {
+        let stop = AtomicBool::new(false);
+        let result = select_transport(
+            false,
+            true,
+            ConnectionPreference::Direct,
+            Some(Route::Relay),
+            &stop,
+            |route, _| {
+                assert_eq!(route, Route::Punch);
+                Err::<(), _>(err("videoPunchTimeout", "直连超时"))
+            },
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn manual_relay_uses_only_the_relay_and_requires_remote_credentials() {
+        let stop = AtomicBool::new(false);
+        let (_, selected) = select_transport(
+            true,
+            true,
+            ConnectionPreference::Relay,
+            Some(Route::Punch),
+            &stop,
+            |route, _| {
+                assert_eq!(route, Route::Relay);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(selected, Route::Relay);
+        let unavailable = select_transport(
+            true,
+            false,
+            ConnectionPreference::Relay,
+            None,
+            &stop,
+            |_, _| -> Result<()> { panic!("no signed remote route") },
+        );
+        assert!(unavailable.is_err());
+    }
     #[test]
     fn tutk_remote_requires_no_lan_response_and_an_eligible_protocol() {
         for (eligibility, expected) in [
@@ -462,7 +510,7 @@ mod tests {
             let stop = AtomicBool::new(false);
             let result = authenticated(
                 Err::<(), _>(status), |_| panic!("never probe"),
-                || remote_ordered(|| Ok(9), || panic!("relay already connected"), &stop),
+                || select_remote(ConnectionPreference::Auto, || Err(AppError::protocol()), || Ok(9), &stop),
                 |_, route| { assert_eq!(route, Route::Relay); Ok(()) },
                 true, &stop,
             ).unwrap();
@@ -471,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn unanswered_or_mismatched_lan_still_reaches_relay_then_punch() {
+    fn unanswered_or_mismatched_lan_still_reaches_punch_without_relay() {
         for (reason, status) in [
             ("videoLanMismatch", LanStatus::IdentityMismatch),
             ("videoConnectTimeout", LanStatus::NoReply),
@@ -481,7 +529,7 @@ mod tests {
             let mut calls = vec![];
             let result = authenticated(
                 Ok(()), |_| Err(err(reason, "fixture")),
-                || remote_ordered(|| Err(AppError::protocol()), || Ok(2), &stop),
+                || select_remote(ConnectionPreference::Auto, || Ok(2), || panic!("direct already connected"), &stop),
                 |_, route| { calls.push(route); Ok(()) },
                 true, &stop,
             ).unwrap();
