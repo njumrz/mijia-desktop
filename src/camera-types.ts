@@ -1,7 +1,9 @@
 import type{AppError}from './types';
 // Maximum returned by one camera session read. Keep in sync with the native batch.
 export const CAMERA_READ_BATCH=12;
-export interface CameraEvent{state:string;data?:string;codec?:string;error?:AppError;sampleRate?:number;timestamp?:number;file?:SavedCameraMedia;streamRevision?:number;talkRevision?:number;lensId?:number;mediaGeneration?:number;keyframe?:boolean;receiveBytesPerSecond?:number;liveQuality?:string}
+export type CameraConnectionPreference='auto'|'direct'|'relay';
+export type CameraRoute='local'|'relay'|'punch';
+export interface CameraEvent{state:string;data?:string;codec?:string;error?:AppError;sampleRate?:number;timestamp?:number;file?:SavedCameraMedia;streamRevision?:number;talkRevision?:number;lensId?:number;mediaGeneration?:number;keyframe?:boolean;receiveBytesPerSecond?:number;liveQuality?:string;route?:CameraRoute}
 export interface SavedCameraMedia{id:string;fileName:string;kind:'screenshot'|'recording'}
 export interface CameraLens{id:number;label:string;ptz:boolean}
 export interface CameraFeatures{qualities:{id:string;label:string;resolution?:string;wireValue?:number}[];preferredQuality?:string|null;listen:boolean;talk:boolean;ptz:boolean;playback:boolean;care?:boolean;reason?:string;talkFormat?:{codec:string;sampleRate:number};lenses?:CameraLens[]|null}

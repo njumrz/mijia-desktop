@@ -112,6 +112,28 @@ try{
   }
   if(!render)await check('unavailable or silent system decoding reuses the paused 4x stream in one software worker','compatFixture.systemStartupTimeout()');
   await until(client,'compatFixture.state.leases===0');
+  if(!render){
+   for(const dual of [false,true]){
+    await client.evaluate(`window.fullscreenCamera=compatFixture.fullscreenCamera(${dual});true`);
+    await until(client,'!fullscreenCamera.sound.disabled&&!fullscreenCamera.talk.disabled');
+    const soundHost=dual?'.camera-tool-actions':'.camera-live-actions';
+    for(const lens of dual?['.camera-video-viewport','.camera-secondary-viewport']:['.camera-video-viewport']){
+     await client.call('Runtime.evaluate',{expression:`fullscreenCamera.stage.querySelector('${lens} .camera-live-actions [aria-label="全屏"]').click()`,userGesture:true});
+     await until(client,`document.fullscreenElement?.matches('${lens}')&&fullscreenCamera.sound.closest('.camera-fullscreen-audio')!==null`);
+     await check(`${dual?'dual':'single'} ${lens} fullscreen shows both original audio buttons on the right`, `(()=>{
+      const {sound,talk}=fullscreenCamera,viewport=document.fullscreenElement,bar=viewport.querySelector('.camera-fullscreen-audio');
+      const bounds=bar.getBoundingClientRect(),video=viewport.getBoundingClientRect();
+      return bar.children[0]===sound&&bar.children[1]===talk&&sound.getAttribute('aria-pressed')==='false'&&talk.getAttribute('aria-pressed')==='false'&&
+       bounds.width>=44&&bounds.height>=88&&bounds.right<video.right&&bounds.left>video.left+video.width/2&&
+       !!viewport.querySelector('.camera-live-actions [aria-label="全屏"]')&&(!${dual}||!!viewport.querySelector('.camera-live-actions [aria-label="截图"]'));
+     })()`);
+     await client.evaluate('document.exitFullscreen()');
+     await until(client,`!document.fullscreenElement&&!!fullscreenCamera.sound.closest('${soundHost}')`);
+     await check(`${lens} fullscreen exit restores the original audio placement`,"!!fullscreenCamera.talk.closest('.camera-tool-actions')&&!fullscreenCamera.stage.querySelector('.camera-fullscreen-audio')");
+    }
+    await client.evaluate('fullscreenCamera.dispose();delete window.fullscreenCamera');
+   }
+  }
   await check(`${render} all commands are local decoder, preferences, or update checks`,"compatFixture.calls.every(c=>c.command.startsWith('camera_decode_')||c.command.startsWith('plugin:event|')||['home_preferences','change_home_preferences','check_app_update','change_desktop_option'].includes(c.command))");
   await check(`${render} no browser errors`,'fixtureErrors.length===0');
  }

@@ -3,7 +3,7 @@ import {cameraSoundIcon} from './camera-sound-icons';
 import {button,element} from './dom';
 import {icon,officialIcon,type IconName} from '../icons';
 import {cameraQualityOptions,type CameraQualitySizes} from '../camera-quality';
-import type {CameraFeatures} from '../camera-types';
+import type {CameraConnectionPreference,CameraFeatures} from '../camera-types';
 import {monitorGridLayout,monitorPresets,type MonitorPreset} from '../monitor-layout';
 import type {MonitorHome} from '../types';
 import {dropdownMenu,type DropdownOption} from './dropdown';
@@ -52,12 +52,27 @@ export function renderMonitorQuality(menu:HTMLElement,qualities:CameraFeatures['
 }
 export function renderCameraQualityDialog(host:HTMLElement,qualities:CameraFeatures['qualities'],selected:string,select:(id:string)=>void,sizes:CameraQualitySizes={}):void {
  const focused=focusedCameraQuality(host),options=cameraQualityOptions(qualities,sizes);
- const group=element('div','camera-quality-options',...qualityButtons(options,selected,select,true));
- group.setAttribute('role','radiogroup');
- const dialog=element('div','camera-quality-dialog',element('h3','','视频画质选择'),group);
- dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','视频画质选择');
- host.replaceChildren(dialog);
+ renderCameraChoices(host,'quality','视频画质选择',qualityButtons(options,selected,select,true));
  restoreCameraQualityFocus(host,options,focused);
+}
+export const cameraConnectionLabels:Record<CameraConnectionPreference,string>={auto:'自动',direct:'直连',relay:'中继'};
+export function renderCameraConnectionDialog(host:HTMLElement,selected:CameraConnectionPreference,select:(id:CameraConnectionPreference)=>void):void {
+ const options=(['auto','direct','relay'] as const).map(id=>{
+  const choice=button('','',()=>select(id));
+  choice.append(element('span','',cameraConnectionLabels[id]),officialIcon('camera:selected'));
+  choice.setAttribute('role','radio');
+  choice.setAttribute('aria-checked',String(id===selected));
+  return choice;
+ });
+ renderCameraChoices(host,'connection','连接方式',options);
+}
+function renderCameraChoices(host:HTMLElement,kind:'quality'|'connection',label:string,choices:HTMLButtonElement[]):void {
+ host.dataset.cameraOptions=kind;
+ const group=element('div','camera-quality-options',...choices);
+ group.setAttribute('role','radiogroup');
+ const dialog=element('div','camera-quality-dialog',element('h3','',label),group);
+ dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label',label);
+ host.replaceChildren(dialog);
 }
 function focusedCameraQuality(menu:HTMLElement):string|undefined {
  const active=document.activeElement;

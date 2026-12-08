@@ -63,7 +63,14 @@ fn auth(uid: &[u8; 20], local: SocketAddr) -> Vec<u8> {
     }
     packet(0xf9, &encrypt(&body))
 }
-pub(super) fn connect(id: &str, stop: &AtomicBool) -> Result<(UdpSocket, SocketAddr)> {
+fn rendezvous_servers(provisioned: &[Ipv4Addr]) -> &[Ipv4Addr] {
+    if provisioned.is_empty() { &SERVERS } else { provisioned }
+}
+pub(super) fn connect(
+    id: &str,
+    provisioned: &[Ipv4Addr],
+    stop: &AtomicBool,
+) -> Result<(UdpSocket, SocketAddr)> {
     if stop.load(Ordering::Acquire) {
         return Err(AppError::stale());
     }
@@ -81,8 +88,11 @@ pub(super) fn connect(id: &str, stop: &AtomicBool) -> Result<(UdpSocket, SocketA
     body[..20].copy_from_slice(&uid);
     body[22..26].copy_from_slice(&(crate::models::epoch_secs() as u32).to_be_bytes());
     let request = packet(0x20, &body);
-    let mut requests = Vec::new();
-    for ip in SERVERS {
+    let mut requests: Vec<(SocketAddr, Vec<u8>)> = Vec::new();
+    for &ip in rendezvous_servers(provisioned) {
+        if requests.iter().any(|(peer, _)| peer.ip() == IpAddr::V4(ip)) {
+            continue;
+        }
         let route =
             UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|_| AppError::protocol())?;
         let peer = SocketAddr::new(ip.into(), 32100);
@@ -148,6 +158,12 @@ pub(super) fn connect(id: &str, stop: &AtomicBool) -> Result<(UdpSocket, SocketA
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn uses_camera_provisioned_rendezvous_servers_when_available() {
+        let provisioned = [Ipv4Addr::new(192, 0, 2, 1), Ipv4Addr::new(192, 0, 2, 2)];
+        assert_eq!(rendezvous_servers(&provisioned), &provisioned);
+        assert_eq!(rendezvous_servers(&[]), &SERVERS);
+    }
     #[test]
     fn identifiers_are_canonical_and_bounded() {
         assert_eq!(

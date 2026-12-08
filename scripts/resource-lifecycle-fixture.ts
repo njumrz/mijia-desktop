@@ -6,7 +6,8 @@ import type{Device,HomeSnapshot}from'../src/types';
 import{monitorInBackground,ResourceRevisions,setVisualWorkPaused,type ResourceState}from'../src/background-work';
 import{listenResourceState}from'../src/resource-events';
 import{settingsPage,createSettingsViewState,captureSettingsView,restoreSettingsView}from'../src/ui/settings-page';
-import{renderMonitorQuality}from'../src/ui/camera-control-view';
+import{renderMonitorQuality,renderCameraConnectionDialog,renderCameraQualityDialog}from'../src/ui/camera-control-view';
+import '../src/camera-player.css';
 import{CameraCare}from'../src/camera-care';
 import{CameraBrowser}from'../src/camera-browser';
 import{attachSurface,detachSurface,type SoftwareSurface}from'../src/media-surface';
@@ -54,6 +55,8 @@ async function run(){
   const calls:CameraOperation[]=[],{player}=fixture(),source=Reflect.get(player,'source') as CameraSource;
   const audio=Reflect.get(player,'audio');
   Reflect.set(audio,'startMicrophone',async()=>{});
+  Reflect.set(audio,'listen',async()=>{});
+  Reflect.set(audio,'waitForOutput',async()=>{});
   Object.defineProperty(audio,'microphoneActive',{get:()=>true,configurable:true});
   player.applyFeatures({qualities:[],listen:true,talk:true,ptz:false,playback:true,talkFormat:{codec:'pcma',sampleRate:8000}});
   let rejectOld!:(error:Error)=>void,starts=0;
@@ -61,6 +64,7 @@ async function run(){
   source.cameraCommand=async(_context,_session,op)=>{
    calls.push(op);
    if(op.kind==='talk'&&op.enabled)return ++starts===1?old:{state:'talking',talkRevision:starts};
+   if(op.kind==='listen')return {state:op.enabled?'listening':'muted'};
    return {state:'talk-stopped'};
   };
   try{
@@ -68,7 +72,7 @@ async function run(){
    await player.toggleTalk();await player.toggleTalk();
    rejectOld(Error('fixture cancelled talk response'));await first;
    check('a cancelled talk response cannot overwrite the next working microphone session',
-    player.audioControls.talking&&!player.audioControls.talkPending&&
+    player.audioControls.talking&&player.audioControls.listening&&!player.audioControls.talkPending&&
     calls.filter(op=>op.kind==='talk').map(op=>op.enabled).join(',')==='true,false,true'&&
     !player.stage.textContent?.includes('fixture cancelled talk response'));
    const stopped=(talkRevision:number)=>Reflect.apply(Reflect.get(player,'consumeEvents'),player,
@@ -76,8 +80,69 @@ async function run(){
    stopped(1);
    check('an old camera stop event cannot end a newer acknowledged talk session',player.audioControls.talking);
    stopped(2);
-   check('a stop in the current session releases the microphone without sending a second stop',!player.audioControls.talking&&calls.length===3);
+   await wait();
+   check('a camera stop releases the microphone and speaker without a duplicate talk stop',
+    !player.audioControls.talking&&!player.audioControls.listening&&
+    calls.filter(op=>op.kind==='talk').length===3&&
+    calls.filter(op=>op.kind==='listen').map(op=>op.enabled).join(',')==='true,false,true,false');
   }finally{player.dispose();player.stage.remove();}
+ }
+ {
+  const calls:CameraOperation[]=[],{player}=fixture(),source=Reflect.get(player,'source') as CameraSource;
+  const audio=Reflect.get(player,'audio');
+  let microphone=false,output=false,denyMicrophone=false,holdListening=false;
+  let listenReply!:(value:CameraReply)=>void;
+  const listening=new Promise<CameraReply>(resolve=>listenReply=resolve);
+  Reflect.set(audio,'startMicrophone',async()=>{if(denyMicrophone)throw Error('mock microphone denied');microphone=true;});
+  Reflect.set(audio,'stopMicrophone',()=>{microphone=false;});
+  Reflect.set(audio,'listen',async(enabled:boolean)=>{output=enabled;});
+  Reflect.set(audio,'closeListening',()=>{output=false;});
+  Reflect.set(audio,'waitForOutput',async()=>{});
+  Object.defineProperty(audio,'microphoneActive',{get:()=>microphone,configurable:true});
+  player.applyFeatures({qualities:[],listen:true,talk:true,ptz:false,playback:true,talkFormat:{codec:'pcma',sampleRate:8000}});
+  source.cameraCommand=async(_context,_session,op)=>{
+   calls.push(op);
+   if(op.kind==='listen')return op.enabled&&holdListening?listening:{state:op.enabled?'listening':'muted'};
+   return {state:op.kind==='talk'&&op.enabled?'talking':'talk-stopped'};
+  };
+  try{
+   await player.toggleTalk();
+   check('starting talk enables both microphone and local listening',
+    player.audioControls.talking&&player.audioControls.listening&&microphone&&output);
+   await player.toggleTalk();
+   check('ending talk also mutes the camera speaker',!player.audioControls.talking&&!player.audioControls.listening&&!microphone&&!output);
+   check('talk and listening each open and close once',calls.map(op=>op.kind+' '+('enabled' in op&&op.enabled)).join(',')==='listen true,talk true,talk false,listen false');
+   await player.toggleSound();
+   const before=calls.length;
+   await player.toggleTalk();
+   check('an already listening camera starts talk without a second listen request',
+    player.audioControls.talking&&player.audioControls.listening&&calls.length===before+1);
+   await player.stopTalk();
+   denyMicrophone=true;
+   await player.toggleTalk();
+   check('microphone permission failure rolls back the speaker',
+    !player.audioControls.talking&&!player.audioControls.listening&&!player.audioControls.talkPending&&!output);
+   denyMicrophone=false;holdListening=true;
+   const pending=player.toggleTalk();await wait();
+   await player.toggleTalk();listenReply({state:'listening'});await pending;
+   check('cancelling while opening sound ignores the stale listening response',
+    !player.audioControls.talking&&!player.audioControls.listening&&!player.audioControls.soundPending&&!microphone&&!output);
+  }finally{listenReply({state:'listening'});player.dispose();player.stage.remove();}
+ }
+ {
+  const host=document.createElement('div');host.className='camera-quality-modal';
+  const audio=document.createElement('div');audio.className='camera-fullscreen-audio';
+  document.querySelector('#fixture')!.append(host,audio);
+  try{
+   const alpha=(node:Element)=>{const color=getComputedStyle(node).backgroundColor;return color.includes('/')?Number(color.split('/')[1].replace(')','')):color.startsWith('rgba(')?Number(color.slice(5,-1).split(',')[3]):1;};
+   renderCameraConnectionDialog(host,'direct',()=>{});
+   check('the fullscreen audio rail has a transparent base',alpha(audio)===0);
+   check('the connection chooser shows a translucent card on a transparent backdrop',
+    alpha(host)===0&&alpha(host.querySelector('[role=dialog]')!)>0&&alpha(host.querySelector('[role=dialog]')!)<1&&
+    host.querySelector('[aria-checked=true]')?.textContent==='直连');
+   renderCameraQualityDialog(host,[{id:'auto',label:'自动'}],'auto',()=>{});
+   check('switching back to quality restores its normal dialog style',host.dataset.cameraOptions==='quality'&&alpha(host)>0&&alpha(host.querySelector('[role=dialog]')!)===1);
+  }finally{host.remove();audio.remove();}
  }
  {
   const played:number[]=[],coverLenses:number[]=[];
