@@ -571,6 +571,7 @@ pub async fn camera_mini_retry(
             single_wake: true,
         },
         None,
+        crate::camera::ConnectionPreference::Auto,
     ))
     .await?;
     *v.session.lock().unwrap() = id.clone();

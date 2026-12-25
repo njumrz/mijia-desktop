@@ -169,6 +169,7 @@ pub(super) async fn negotiate(
         servers: Vec::new(),
         auth: LiveAuth::Legacy(auth),
         startup: None,
+        connection_preference: super::ConnectionPreference::Auto,
         privacy: None,
         opening_stop: None,
         share_scope: None,
