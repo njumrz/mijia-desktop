@@ -89,9 +89,6 @@ export function nativeVideoPlayer(video:HTMLVideoElement,error:(kind:PlaybackFai
  const gop=new LiveGop();
  let replayCache:ArrayBuffer[]=[],replayBytes=0;
  const lifetime=new AbortController();
- const playMedia=async()=>{try{await mediaView(video).play();}catch(issue){if(closed)return;const kind=playFailure(issue,video.error?.code);if(!kind||kind==='policy')throw issue;if(!soft&&canUseSoftware(kind)){await fallback();return;}error(kind);}};
- const liveBuffer=live?new LiveVideoBuffer(video,interactive,playMedia):undefined;
- if(liveBuffer)video.autoplay=false;
  const setDecoderWaiting=(waiting:boolean)=>{
   if(waitingForDecoder===waiting)return;
   waitingForDecoder=waiting;

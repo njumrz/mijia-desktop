@@ -322,6 +322,9 @@ fn race_candidates<T: Send>(
     stop: &AtomicBool,
     connect: impl Fn(Route, &AtomicBool) -> Result<T> + Sync,
 ) -> Result<(T, Route)> {
+    if routes.is_empty() {
+        return Err(err("videoTransportUnavailable", "没有可用的视频连接路径。"));
+    }
     let cancels = routes
         .iter()
         .map(|_| AtomicBool::new(false))
@@ -371,46 +374,27 @@ mod tests {
     #[test]
     fn manual_direct_never_falls_back_to_relay() {
         let stop = AtomicBool::new(false);
-        let result = select_transport(
-            false,
-            true,
+        let result = select_remote(
             ConnectionPreference::Direct,
-            Some(Route::Relay),
+            || Err::<(), _>(err("videoPunchTimeout", "直连超时")),
+            || panic!("manual direct must not try relay"),
             &stop,
-            |route, _| {
-                assert_eq!(route, Route::Punch);
-                Err::<(), _>(err("videoPunchTimeout", "直连超时"))
-            },
         );
-        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().kind, "videoPunchTimeout");
     }
 
     #[test]
-    fn manual_relay_uses_only_the_relay_and_requires_remote_credentials() {
+    fn manual_relay_uses_only_the_relay() {
         let stop = AtomicBool::new(false);
-        let (_, selected) = select_transport(
-            true,
-            true,
+        let selected = select_remote(
             ConnectionPreference::Relay,
-            Some(Route::Punch),
+            || panic!("manual relay must not try punch"),
+            || Ok(()),
             &stop,
-            |route, _| {
-                assert_eq!(route, Route::Relay);
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(selected, Route::Relay);
-        let unavailable = select_transport(
-            true,
-            false,
-            ConnectionPreference::Relay,
-            None,
-            &stop,
-            |_, _| -> Result<()> { panic!("no signed remote route") },
-        );
-        assert!(unavailable.is_err());
+        ).unwrap();
+        assert_eq!(selected, ((), Route::Relay));
     }
+
     #[test]
     fn tutk_remote_requires_no_lan_response_and_an_eligible_protocol() {
         for (eligibility, expected) in [
