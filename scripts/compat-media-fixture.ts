@@ -344,7 +344,7 @@ const fixture={calls,controller,viewport,video,errors,seeks,get released(){retur
   });
   const stage=tile.takeView();root.append(stage);
   tile.update({did:context.did,revision:1,state:'live',events:[{state:'authenticated',evidence:{protocolId:4,route:'lan',controls:{talk:true,ptz:false}}}],features:{
-   qualities:[{id:'sd',label:'流畅'}],listen:true,talk:true,ptz:false,playback:false,
+   qualities:[{id:'sd',label:'流畅'}],listen:true,talk:true,talkFormat:{codec:'opus',sampleRate:16000},ptz:false,playback:false,
    lenses:dual?[{id:0,label:'主镜头',ptz:false},{id:1,label:'副镜头',ptz:false}]:undefined,
   }});
   const sound=stage.querySelector<HTMLButtonElement>(':is(.camera-live-actions,.camera-tool-actions) > [aria-label="打开声音"]')!;
