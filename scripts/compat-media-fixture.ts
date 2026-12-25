@@ -343,7 +343,7 @@ const fixture={calls,controller,viewport,video,errors,seeks,get released(){retur
    fullscreenInWall:()=>false,open:()=>{},context,command:async()=>{throw Error('Device commands denied');},screenshot:async()=>null,
   });
   const stage=tile.takeView();root.append(stage);
-  tile.update({did:context.did,revision:1,state:'live',events:[],features:{
+  tile.update({did:context.did,revision:1,state:'live',events:[{state:'authenticated',evidence:{protocolId:4,route:'lan',controls:{talk:true,ptz:false}}}],features:{
    qualities:[{id:'sd',label:'流畅'}],listen:true,talk:true,ptz:false,playback:false,
    lenses:dual?[{id:0,label:'主镜头',ptz:false},{id:1,label:'副镜头',ptz:false}]:undefined,
   }});

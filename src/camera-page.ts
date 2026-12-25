@@ -1256,7 +1256,7 @@ export class CameraPlayer{
   const context={...this.context},session=this.session,attempt=++this.talkEpoch,current=()=>attempt===this.talkEpoch&&sameContext(context,this.context)&&session===this.session;
   this.talkPending=true;this.operation=true;this.updateButtons();
   try{
-   const sound=this.setSound(true,false).then(async()=>{if(current()&&!this.listening)await this.endTalk();});
+   const sound=this.features.listen?this.setSound(true,false):undefined;
    await this.audio.startMicrophone(this.features.talkFormat.sampleRate,packet=>current()&&this.talking?this.source.cameraMicrophone(context,session,packet):Promise.resolve(),message=>{if(current()){this.setMessage(message);void this.endTalk();}},this.features.talkFormat.codec,()=>{if(current())this.updateTalkActivity();},this.features.talkFormat.frameDurationMs);
    if(!current())return;if(!this.audio.microphoneActive)throw Error('麦克风未能启动，请检查录音设备和权限。');
    this.talkRequested=true;const reply=await this.command({kind:'talk',enabled:true},true,false,current);
@@ -1267,10 +1267,9 @@ export class CameraPlayer{
     throw Error('摄像头已结束通话，请重新开启。');
    }
    this.talkRevision=reply.talkRevision;
-   await sound;
-   if(!current())return;
-   if(!this.listening){await this.endTalk();return;}
    this.talking=true;
+   this.talkPending=false;this.operation=false;this.updateButtons();
+   await sound;
   }catch(error){
    if(current()){
     // Preserve local microphone permission errors. A rejected camera command

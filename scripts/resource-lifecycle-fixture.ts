@@ -70,7 +70,14 @@ async function checkTalkUplink(){
    Object.defineProperty(devices,'getUserMedia',{configurable:true,value:async()=>destination.stream});
    let packets=0,wrongSize=false,started=false,stops=0;
    const label=name+' '+route;
+   const output=Reflect.get(player,'audio');
+   Reflect.set(output,'listen',async()=>{});
+   const silentDownlink=name==='v3'&&route==='relay';
+   Reflect.set(output,'waitForOutput',async()=>{
+    if(silentDownlink)throw Error('offline downlink stayed silent');
+   });
    source.cameraCommand=async(_context,_session,op)=>{
+    if(op.kind==='listen')return {state:op.enabled?'listening':'muted'};
     if(op.kind!=='talk')throw Error('unexpected offline control');
     if(!op.enabled){stops++;return {state:'talk-stopped'};}
     started=true;
@@ -87,6 +94,7 @@ async function checkTalkUplink(){
     await player.toggleTalk();
     for(let i=0;i<100&&packets<4;i++)await new Promise(resolve=>setTimeout(resolve,25));
     check(label+' encodes synthetic '+codec+' into a confirmed scoped uplink',packets>=4&&!wrongSize&&player.audioControls.talking);
+    if(silentDownlink)check(label+' keeps the confirmed uplink after a silent downlink',!player.audioControls.listening);
     await player.toggleTalk();
     const before=packets;
     await new Promise(resolve=>setTimeout(resolve,60));
@@ -219,6 +227,7 @@ async function run(){
   Reflect.set(audio,'waitForOutput',async()=>{});
   Object.defineProperty(audio,'microphoneActive',{get:()=>microphone,configurable:true});
   player.applyFeatures({qualities:[],listen:true,talk:true,ptz:false,playback:true,talkFormat:{codec:'pcma',sampleRate:8000}});
+  player.applySessionTransport({protocolId:4,route:'lan',controls:{talk:true,ptz:false}});
   source.cameraCommand=async(_context,_session,op)=>{
    calls.push(op);
    if(op.kind==='listen')return op.enabled&&holdListening?listening:{state:op.enabled?'listening':'muted'};
@@ -449,7 +458,7 @@ async function run(){
   const secondary=Reflect.get(player,'secondary');
   const commands:string[]=[];let fed=0,closed=0;
   Reflect.set(player,'selectedLens',10);
-  Reflect.set(secondary,'attach',()=>{Reflect.set(secondary,'player',{feed:()=>{fed++;},play:async()=>{},destroy:()=>{closed++;}});});
+  Reflect.set(secondary,'attach',()=>{Reflect.set(secondary,'player',{feed:()=>{fed++;},play:async()=>{},setLiveInteractive:()=>{},destroy:()=>{closed++;}});});
   source.cameraCommand=async(_context,_session,operation)=>{commands.push(operation.kind);return {state:'ready',clips:[{start:Math.floor(Date.now()/1000),duration:60,channel:0,event:false}]};};
   source.cameraCare=async()=>({events:[]});
   const packet=(keyframe:boolean)=>Reflect.apply(Reflect.get(player,'consumeEvents'),player,[[{state:'media',lensId:10,streamRevision:1,keyframe,data:'AA=='}],Reflect.get(player,'epoch')]);
